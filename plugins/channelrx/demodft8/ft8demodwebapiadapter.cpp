@@ -20,6 +20,7 @@
 #include "SWGChannelSettings.h"
 #include "ft8demod.h"
 #include "ft8demodwebapiadapter.h"
+#include "ft8udpwebapi.h"
 
 FT8DemodWebAPIAdapter::FT8DemodWebAPIAdapter()
 {}
@@ -45,7 +46,6 @@ int FT8DemodWebAPIAdapter::webapiSettingsPutPatch(
         SWGSDRangel::SWGChannelSettings& response,
         QString& errorMessage)
 {
-    (void) force; // no action
     if (channelSettingsKeys.contains("filterIndex"))
     {
         const auto filterIndex = response.getFt8DemodSettings()->getFilterIndex();
@@ -59,7 +59,21 @@ int FT8DemodWebAPIAdapter::webapiSettingsPutPatch(
         }
     }
 
+    FT8DecodeUdpConfig udpConfig =
+        force ? FT8DecodeUdpConfig{} : m_settings.m_udpExport;
+
+    if (!FT8UdpWebAPI::update(
+            udpConfig,
+            channelSettingsKeys,
+            response.getFt8DemodSettings(),
+            errorMessage))
+    {
+        return 400;
+    }
+
     FT8Demod::webapiUpdateChannelSettings(m_settings, channelSettingsKeys, response);
+
+    m_settings.m_udpExport = udpConfig;
 
     return 200;
 }

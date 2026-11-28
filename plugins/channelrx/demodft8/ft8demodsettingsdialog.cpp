@@ -16,6 +16,7 @@
 ///////////////////////////////////////////////////////////////////////////////////
 #include <QScrollBar>
 #include <QLineEdit>
+#include <QMessageBox>
 
 #include "ft8demodsettings.h"
 #include "ft8demodsettingsdialog.h"
@@ -27,6 +28,12 @@ FT8DemodSettingsDialog::FT8DemodSettingsDialog(FT8DemodSettings& settings, QStri
     m_settingsKeys(settingsKeys)
 {
     ui->setupUi(this);
+    ui->udpExportEnabled->setChecked(m_settings.m_udpExport.enabled);
+    ui->udpExportAddress->setText(m_settings.m_udpExport.address);
+    ui->udpExportPort->setValue(m_settings.m_udpExport.port);
+    ui->udpExportInstanceName->setText(m_settings.m_udpExport.instanceName);
+    ui->udpExportCallsign->setText(m_settings.m_udpExport.callsign);
+    ui->udpExportLocator->setText(m_settings.m_udpExport.locator);
     ui->decoderMode->blockSignals(true);
     ui->decoderMode->setCurrentIndex(m_settings.m_decoderMode);
     ui->decoderMode->blockSignals(false);
@@ -103,6 +110,42 @@ void FT8DemodSettingsDialog::populateBandsTable()
 
 void FT8DemodSettingsDialog::accept()
 {
+    auto config = m_settings.m_udpExport;
+
+    config.enabled = ui->udpExportEnabled->isChecked();
+    config.address = ui->udpExportAddress->text().trimmed();
+    config.port = quint32(ui->udpExportPort->value());
+    config.instanceName = ui->udpExportInstanceName->text().trimmed();
+    config.callsign = ui->udpExportCallsign->text().trimmed().toUpper();
+    config.locator = ui->udpExportLocator->text().trimmed().toUpper();
+
+    if (!config.isValid())
+    {
+        QMessageBox::warning(this, tr("Invalid UDP settings"),
+            tr("Enter a valid IPv4 destination, UDP port and station details."));
+        return;
+    }
+
+    if (config.enabled != m_settings.m_udpExport.enabled) {
+        m_settingsKeys.append("udpExportEnabled");
+    }
+    if (config.address != m_settings.m_udpExport.address) {
+        m_settingsKeys.append("udpExportAddress");
+    }
+    if (config.port != m_settings.m_udpExport.port) {
+        m_settingsKeys.append("udpExportPort");
+    }
+    if (config.instanceName != m_settings.m_udpExport.instanceName) {
+        m_settingsKeys.append("udpExportInstanceName");
+    }
+    if (config.callsign != m_settings.m_udpExport.callsign) {
+        m_settingsKeys.append("udpExportCallsign");
+    }
+    if (config.locator != m_settings.m_udpExport.locator) {
+        m_settingsKeys.append("udpExportLocator");
+    }
+
+    m_settings.m_udpExport = config;
     QDialog::accept();
 }
 

@@ -19,6 +19,7 @@
 ///////////////////////////////////////////////////////////////////////////////////
 
 #include <QColor>
+#include <QHostAddress>
 #include <QCoreApplication>
 
 #include "util/simpleserializer.h"
@@ -43,6 +44,39 @@ FT8DemodSettings::FT8DemodSettings() :
 {
     m_filterBank.resize(10);
     resetToDefaults();
+}
+
+bool FT8DecodeUdpConfig::isValid() const
+{
+    QHostAddress host;
+
+    if (!host.setAddress(address)
+        || host.protocol() != QAbstractSocket::IPv4Protocol
+        || host == QHostAddress::AnyIPv4
+        || host == QHostAddress::Broadcast
+        || host.isMulticast()
+        || port == 0 || port > 65535)
+    {
+        return false;
+    }
+
+    const auto validText = [](const QString& value, int limit) {
+        if (value.toUtf8().size() > limit) {
+            return false;
+        }
+
+        for (const QChar ch : value) {
+            if (!ch.isPrint()) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    return validText(instanceName, 64)
+        && validText(callsign, 32)
+        && validText(locator, 16);
 }
 
 void FT8DemodSettings::resetToDefaults()
@@ -70,6 +104,7 @@ void FT8DemodSettings::resetToDefaults()
     m_workspaceIndex = 0;
     m_hidden = false;
     m_filterIndex = 0;
+    m_udpExport = FT8DecodeUdpConfig{};
     m_enablePSKReporter = false;
     m_pskReporterCallsign = getDefaultReporterCallsign();
     m_pskReporterLocator = getDefaultReporterLocator();
@@ -216,6 +251,12 @@ QByteArray FT8DemodSettings::serialize() const
     s.writeString(31, m_pskReporterCallsign);
     s.writeString(32, m_pskReporterLocator);
     s.writeString(33, m_pskReporterSoftware);
+    s.writeBool(35, m_udpExport.enabled);
+    s.writeString(36, m_udpExport.address);
+    s.writeU32(37, m_udpExport.port);
+    s.writeString(38, m_udpExport.instanceName);
+    s.writeString(39, m_udpExport.callsign);
+    s.writeString(40, m_udpExport.locator);
 
     for (unsigned int i = 0; i <  10; i++)
     {
@@ -315,6 +356,17 @@ bool FT8DemodSettings::deserialize(const QByteArray& data)
         d.readString(31, &m_pskReporterCallsign, getDefaultReporterCallsign());
         d.readString(32, &m_pskReporterLocator, getDefaultReporterLocator());
         d.readString(33, &m_pskReporterSoftware, getDefaultReporterSoftware());
+        d.readBool(35, &m_udpExport.enabled, false);
+        d.readString(36, &m_udpExport.address, "127.0.0.1");
+        d.readU32(37, &m_udpExport.port, 2237);
+        d.readString(38, &m_udpExport.instanceName, QString());
+        d.readString(39, &m_udpExport.callsign, QString());
+        d.readString(40, &m_udpExport.locator, QString());
+
+        if (!m_udpExport.isValid()) {
+            m_udpExport = FT8DecodeUdpConfig{};
+        }
+
 
         for (unsigned int i = 0; (i < 10); i++)
         {
@@ -340,6 +392,30 @@ bool FT8DemodSettings::deserialize(const QByteArray& data)
 
 void FT8DemodSettings::applySettings(const QStringList& settingsKeys, const FT8DemodSettings& settings)
 {
+    auto udp = m_udpExport;
+    if (settingsKeys.contains("udpExportEnabled")) {
+        udp.enabled = settings.m_udpExport.enabled;
+    }
+    if (settingsKeys.contains("udpExportAddress")) {
+        udp.address = settings.m_udpExport.address;
+    }
+    if (settingsKeys.contains("udpExportPort")) {
+        udp.port = settings.m_udpExport.port;
+    }
+    if (settingsKeys.contains("udpExportInstanceName")) {
+        udp.instanceName = settings.m_udpExport.instanceName;
+    }
+    if (settingsKeys.contains("udpExportCallsign")) {
+        udp.callsign = settings.m_udpExport.callsign;
+    }
+    if (settingsKeys.contains("udpExportLocator")) {
+        udp.locator = settings.m_udpExport.locator;
+    }
+
+    if (udp.isValid()) {
+        m_udpExport = udp;
+    }
+
     if (settingsKeys.contains("inputFrequencyOffset")) {
         m_inputFrequencyOffset = settings.m_inputFrequencyOffset;
     }
@@ -435,6 +511,24 @@ void FT8DemodSettings::applySettings(const QStringList& settingsKeys, const FT8D
 QString FT8DemodSettings::getDebugString(const QStringList& settingsKeys, bool force) const
 {
     std::ostringstream ostr;
+    if (settingsKeys.contains("udpExportEnabled") || force) {
+        ostr << " udpExportEnabled: " << m_udpExport.enabled;
+    }
+    if (settingsKeys.contains("udpExportAddress") || force) {
+        ostr << " udpExportAddress: " << m_udpExport.address.toStdString();
+    }
+    if (settingsKeys.contains("udpExportPort") || force) {
+        ostr << " udpExportPort: " << m_udpExport.port;
+    }
+    if (settingsKeys.contains("udpExportInstanceName") || force) {
+        ostr << " udpExportInstanceName: " << m_udpExport.instanceName.toStdString();
+    }
+    if (settingsKeys.contains("udpExportCallsign") || force) {
+        ostr << " udpExportCallsign: " << m_udpExport.callsign.toStdString();
+    }
+    if (settingsKeys.contains("udpExportLocator") || force) {
+        ostr << " udpExportLocator: " << m_udpExport.locator.toStdString();
+    }
 
     if (settingsKeys.contains("inputFrequencyOffset") || force) {
         ostr << " m_inputFrequencyOffset: " << m_inputFrequencyOffset;

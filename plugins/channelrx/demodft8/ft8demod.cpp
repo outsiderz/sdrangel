@@ -47,6 +47,7 @@
 #include "maincore.h"
 
 #include "ft8demod.h"
+#include "ft8udpwebapi.h"
 
 MESSAGE_CLASS_DEFINITION(FT8Demod::MsgConfigureFT8Demod, Message)
 
@@ -406,6 +407,15 @@ int FT8Demod::webapiSettingsPutPatch(
         }
     }
 
+    if (!FT8UdpWebAPI::update(
+            settings.m_udpExport,
+            channelSettingsKeys,
+            response.getFt8DemodSettings(),
+            errorMessage))
+    {
+        return 400;
+    }
+
     webapiUpdateChannelSettings(settings, channelSettingsKeys, response);
 
     // The filter keys set one entry of the filter bank, and the settings are applied by key
@@ -551,6 +561,10 @@ int FT8Demod::webapiReportGet(
 
 void FT8Demod::webapiFormatChannelSettings(SWGSDRangel::SWGChannelSettings& response, const FT8DemodSettings& settings)
 {
+    FT8UdpWebAPI::format(
+        response.getFt8DemodSettings(),
+        settings.m_udpExport);
+
     response.getFt8DemodSettings()->setInputFrequencyOffset(settings.m_inputFrequencyOffset);
     response.getFt8DemodSettings()->setFilterIndex(settings.m_filterIndex);
     response.getFt8DemodSettings()->setSpanLog2(settings.m_filterBank[settings.m_filterIndex].m_spanLog2);

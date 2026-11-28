@@ -11867,6 +11867,42 @@ margin-bottom: 20px;
       "type" : "string",
       "description" : "Psk reporter software setting for Ft8 demod."
     },
+    "udpExportEnabled" : {
+      "type" : "integer",
+      "format" : "int32",
+      "description" : "Enable WSJT-X compatible UDP decode export (0 disabled, 1 enabled).",
+      "minimum" : 0,
+      "maximum" : 1,
+      "default" : 0
+    },
+    "udpExportAddress" : {
+      "type" : "string",
+      "description" : "Destination IPv4 address. Unspecified, limited broadcast and multicast addresses are not allowed.",
+      "default" : "127.0.0.1"
+    },
+    "udpExportPort" : {
+      "type" : "integer",
+      "format" : "int32",
+      "description" : "Destination UDP port.",
+      "minimum" : 1,
+      "maximum" : 65535,
+      "default" : 2237
+    },
+    "udpExportInstanceName" : {
+      "type" : "string",
+      "description" : "Optional UDP instance name prefix. Maximum 64 UTF-8 bytes. Empty uses SDRangel.",
+      "default" : ""
+    },
+    "udpExportCallsign" : {
+      "type" : "string",
+      "description" : "Optional station callsign. Maximum 32 UTF-8 bytes.",
+      "default" : ""
+    },
+    "udpExportLocator" : {
+      "type" : "string",
+      "description" : "Optional station locator. Maximum 16 UTF-8 bytes.",
+      "default" : ""
+    },
     "rgbColor" : {
       "type" : "integer",
       "description" : "Display color encoded as an RGB integer."
@@ -19346,7 +19382,7 @@ margin-bottom: 20px;
     },
     "sinks" : {
       "type" : "string",
-      "description" : "JSON array of what each sink took: name, accepted and failed (log and queue too)"
+      "description" : "JSON array of what each sink took: name, accepted, failed (the dropped ones too), dropped (over its limit) and waiting (held by its limit, now); log and queue too"
     },
     "query" : {
       "type" : "string",
@@ -19390,15 +19426,15 @@ margin-bottom: 20px;
     },
     "routes" : {
       "type" : "string",
-      "description" : "JSON array of routes, in order: name, enabled, stop, sinks (log, queue or a sink added; the captures of the text expression are given to the actions) and filter (protocols, channels (names of channels or transmitters of pages), contacts (names of contacts of the address book), sources (channels, api or a source name), direction, kind, polarity, speeds, address (a regular expression the whole address must match), text (a regular expression found anywhere in the text, not case sensitive), msgType, field with value (one more field of the record or of its protocol data, e.g. capcode, ric, function, and the regular expression its whole value must match), frequencyMin, frequencyMax, timeFrom, timeTo, hideDuplicates, voiceOnly), decodeCharset (vendor, model and codepage) and decodeType (alphanumeric or numeric): the messages decoded again so before they go to the sinks of the route. Each record is checked against all the routes in order: every route that selects it sends it to its sinks, one with stop ends the check. The log is a sink: a message no route sends to it is not logged. Default: one route without a filter to the log"
+      "description" : "JSON array of the rules, in order: name, enabled, filter and action, with what the action takes. Filter: protocols, channels (names of channels or transmitters of pages), contacts (names of contacts of the address book), sources (channels, api or a source name), direction, kind, polarity, speeds, address (a regular expression the whole address must match), text (a regular expression found anywhere in the text, not case sensitive; its captures are ${1}... in the texts of the sinks), msgType, quality (notDamaged, clean, corrected, damaged or none), conditions (a JSON array of conditions on any field of the record or of its protocol data, as those of the contacts, all of them met), hideFragments, frequencyMin, frequencyMax, timeFrom, timeTo, hideDuplicates, voiceOnly. Action: log (keep it in the log and the history), send (target: the name of a sink), page (pageTo transmitter, the default: a message for a transmitter becomes a page of the queue; pageTo contact with target a contact name, or messageContact: the message is paged by the send to of that contact, a relay, e.g. POCSAG received paged as FLEX; filter received messages, direction 0), mark (mark: icon, color of the text, background of the row, ARGB integers, each optional; the log shows them), decode (decodeCharset: vendor, model and codepage; decodeType: alphanumeric or numeric), transform (pattern: a regular expression; template: the new text when it is found, with ${1} or ${name} for its groups and ${address}, ${time}, ${field}... for the fields of the message), replace (pattern and template: each match replaced, \\1 or ${1} for a group; all false: the first one only), drop (the rules after it do not see the message); caseInsensitive for transform and replace. The rules are walked in order for each message: the changes (mark, decode, transform, replace) are for the rules after them, the deliveries (log, send, page) are made at the end of the walk with the message as the changes left it (a sink takes it once), drop ends the walk (the deliveries before it are made). A transform or a replace keeps the text before in protocolData original_text. A route of before (stop, sinks, decodeCharset, decodeType) is read as a rule for each, with a drop for stop. Default: one rule without a filter that logs"
     },
     "contacts" : {
       "type" : "string",
-      "description" : "JSON array of the contacts of the address book: name (unique), rules, icon (a built-in icon :name or the path of an image file), color (ARGB integer) and note. A rule is a JSON array of conditions, all of which a message must meet; a message is the contact's when it meets one of its rules. A condition: field (a field of the record: protocol, address, msgType, channel, frequency, mode... or of its protocolData: ric, function, capcode, group_capcodes...) and is (the value; numbers compared as numbers) or matches (a regular expression of the whole value); a list field when one of its values does. E.g. [[{\"field\":\"protocol\",\"is\":\"pocsag\"},{\"field\":\"ric\",\"is\":\"1234567\"}],[{\"field\":\"protocol\",\"is\":\"flex\"},{\"field\":\"capcode\",\"matches\":\"12345..\"}]]. A message of a contact has its name in protocolData contact (and contact_icon, contact_color): the log shows it, the filters of the routes select by it (contacts). The first contact a message is of names it. sendTo: how a page is sent to the contact, in order: when (conditions as those of a rule, on the fields of the page as a post has them: protocol, type, text, priority...; none: always) and page (the fields it sets: transmitter, protocol, address, function...). A post to the contact takes the first one whose conditions it meets, e.g. [{\"when\":[{\"field\":\"type\",\"is\":\"voice\"}],\"page\":{\"transmitter\":\"tx-gsc\",\"protocol\":\"gsc\",\"address\":\"012345\",\"function\":1}},{\"page\":{\"transmitter\":\"tx1\",\"protocol\":\"pocsag\",\"address\":\"1234567\",\"function\":3}}]"
+      "description" : "JSON array of the contacts of the address book: name (unique), rules, icon (a built-in icon :name or the path of an image file), color (ARGB integer) and note. A rule is a JSON array of conditions, all of which a message must meet; a message is the contact's when it meets one of its rules. A condition: field (a field of the record: protocol, address, msgType, channel, frequency, mode... or of its protocolData: ric, function, capcode, group_capcodes...) and an operator with its value: is (numbers compared as numbers), isNot (another value, or none), matches (a regular expression of the whole value), lt, le, gt or ge (numbers), or present or absent (true); a list field when one of its values does (isNot: none of them). E.g. [[{\"field\":\"protocol\",\"is\":\"pocsag\"},{\"field\":\"ric\",\"is\":\"1234567\"}],[{\"field\":\"protocol\",\"is\":\"flex\"},{\"field\":\"capcode\",\"matches\":\"12345..\"}]]. A message of a contact has its name in protocolData contact (and contact_icon, contact_color): the log shows it, the filters of the routes select by it (contacts). The first contact a message is of names it. sendTo: how a page is sent to the contact, in order: when (conditions as those of a rule, on the fields of the page as a post has them: protocol, type, text, priority...; none: always) and page (the fields it sets: transmitter, protocol, address, function...). A post to the contact takes the first one whose conditions it meets, e.g. [{\"when\":[{\"field\":\"type\",\"is\":\"voice\"}],\"page\":{\"transmitter\":\"tx-gsc\",\"protocol\":\"gsc\",\"address\":\"012345\",\"function\":1}},{\"page\":{\"transmitter\":\"tx1\",\"protocol\":\"pocsag\",\"address\":\"1234567\",\"function\":3}}]"
     },
     "sinks" : {
       "type" : "string",
-      "description" : "JSON array of the sinks the routes send records to: name and type. file (the default): path and format (0 JSON lines, 1 CSV, 2 the CSV log of the Pager demodulator). udp: address, port and format (0 the Pager demodulator fields each ended by a NUL, 1 the record as one line of JSON). command: text, a command whose arguments get the message (${address}, ${message}, ${protocol}, ${type}, ${channel}, ${mode}, ${id}, ${frequency}, ${time} and ${0}, ${1}... the captures of the regular expression of the route); at most 5 are run in a second. speech: text said by the GUI. mark: icon (:name of a built-in icon, or an image path), color (of the text) and background (of the row), ARGB integers, each optional: written into the record (protocolData marks) before it is logged. map: the position (latitude and longitude) in the text of the message is plotted on the Map, named by the address"
+      "description" : "JSON array of the sinks (destinations) the rules send records to (action send, target its name): name and type. file (the default): path and format (0 JSON lines, 1 CSV, 2 the CSV log of the Pager demodulator). udp: address, port and format (0 the Pager demodulator fields each ended by a NUL, 1 the record as one line of JSON). command: text, a command whose arguments get the message (${address}, ${message}, ${protocol}, ${type}, ${channel}, ${mode}, ${id}, ${frequency}, ${time}, ${0}, ${1}... the captures of the text expression of the rule, and ${field} for any other field; ${name:base64}, ${name:json}, ${name:url} encoded), run without a shell; env true: the fields in environment variables MC_ID, MC_TIME, MC_PROTOCOL, MC_ADDRESS, MC_TYPE, MC_TEXT, MC_CHANNEL, MC_FREQUENCY, MC_POLARITY, MC_QUALITY, MC_CONTACT and MC_RECORD (the record as JSON); stdin true: the record as one line of JSON on its standard input. speech: text said by the GUI. map: the position (latitude and longitude) in the text of the message is plotted on the Map, named by the address. Any sink: rateCount (at most so many messages, commands: runs, 0 or none for no limit), ratePeriod (in 1, 60 or 3600 s) and rateMode (hold: they wait and go as the limit allows, at most 100 waiting; drop); a command without a limit set has 5 in 1 s. A mark sink of before (type mark) is read as a mark rule"
     },
     "sources" : {
       "type" : "string",
@@ -23186,6 +23222,11 @@ margin-bottom: 20px;
       "format" : "int64",
       "description" : "Messages cleared, aborted or dropped by a change of protocol or mode since the channel was created"
     },
+    "refused" : {
+      "type" : "integer",
+      "format" : "int64",
+      "description" : "Requests refused (not valid, queue full) since the channel was created, from the GUI, the Message Center or the WebAPI"
+    },
     "sampleCounter" : {
       "type" : "integer",
       "format" : "int64",
@@ -23346,6 +23387,11 @@ margin-bottom: 20px;
       "type" : "integer",
       "format" : "int32",
       "description" : "FLEX time: extended second S5-S3 of the time zone word, 0-7 steps of 1/64 minute (0.9375 s), to correct the time a pager shows when the frames are not aligned to the second"
+    },
+    "maxQueued" : {
+      "type" : "integer",
+      "format" : "int32",
+      "description" : "Queue size: messages not sent yet before new ones are refused, 1 to 100000 (default 10000). Lowered below the messages queued: they stay, new ones are refused until the queue is down"
     },
     "flexNumbering" : {
       "type" : "integer",
@@ -75825,7 +75871,7 @@ $(document).ready(function() {
           </div>
           <div id="generator">
             <div class="content">
-              Generated 2026-11-20T12:27:40.375Z
+              Generated 2026-11-28T03:02:41.759+01:00
             </div>
           </div>
       </div>

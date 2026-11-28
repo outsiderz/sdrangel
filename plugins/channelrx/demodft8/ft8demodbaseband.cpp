@@ -216,6 +216,7 @@ bool FT8DemodBaseband::handleMessage(const Message& cmd)
 
 void FT8DemodBaseband::applySettings(const QStringList& settingsKeys, const FT8DemodSettings& settings, bool force)
 {
+    const auto previousUdpConfig = m_settings.m_udpExport;
     if ((settingsKeys.contains("inputFrequencyOffset") && (settings.m_inputFrequencyOffset != m_settings.m_inputFrequencyOffset)) || force)
     {
         m_ft8DemodWorker->invalidateSequence();
@@ -309,6 +310,20 @@ void FT8DemodBaseband::applySettings(const QStringList& settingsKeys, const FT8D
         m_settings = settings;
     } else {
         m_settings.applySettings(settingsKeys, settings);
+    }
+
+    if (force || previousUdpConfig != m_settings.m_udpExport)
+    {
+        const auto config = m_settings.m_udpExport;
+        auto* worker = m_ft8DemodWorker;
+
+        QMetaObject::invokeMethod(
+            worker,
+            [worker, config] {
+                worker->setUdpExportConfig(config);
+            },
+            Qt::QueuedConnection
+        );
     }
 }
 

@@ -68,6 +68,18 @@ SWGFT8DemodSettings::SWGFT8DemodSettings() {
     m_psk_reporter_locator_isSet = false;
     psk_reporter_software = nullptr;
     m_psk_reporter_software_isSet = false;
+    udp_export_enabled = 0;
+    m_udp_export_enabled_isSet = false;
+    udp_export_address = nullptr;
+    m_udp_export_address_isSet = false;
+    udp_export_port = 0;
+    m_udp_export_port_isSet = false;
+    udp_export_instance_name = nullptr;
+    m_udp_export_instance_name_isSet = false;
+    udp_export_callsign = nullptr;
+    m_udp_export_callsign_isSet = false;
+    udp_export_locator = nullptr;
+    m_udp_export_locator_isSet = false;
     rgb_color = 0;
     m_rgb_color_isSet = false;
     title = nullptr;
@@ -138,6 +150,18 @@ SWGFT8DemodSettings::init() {
     m_psk_reporter_locator_isSet = false;
     psk_reporter_software = new QString("");
     m_psk_reporter_software_isSet = false;
+    udp_export_enabled = 0;
+    m_udp_export_enabled_isSet = false;
+    udp_export_address = new QString("");
+    m_udp_export_address_isSet = false;
+    udp_export_port = 0;
+    m_udp_export_port_isSet = false;
+    udp_export_instance_name = new QString("");
+    m_udp_export_instance_name_isSet = false;
+    udp_export_callsign = new QString("");
+    m_udp_export_callsign_isSet = false;
+    udp_export_locator = new QString("");
+    m_udp_export_locator_isSet = false;
     rgb_color = 0;
     m_rgb_color_isSet = false;
     title = new QString("");
@@ -189,6 +213,20 @@ SWGFT8DemodSettings::cleanup() {
     }
     if(psk_reporter_software != nullptr) { 
         delete psk_reporter_software;
+    }
+
+    if(udp_export_address != nullptr) {
+        delete udp_export_address;
+    }
+
+    if(udp_export_instance_name != nullptr) {
+        delete udp_export_instance_name;
+    }
+    if(udp_export_callsign != nullptr) {
+        delete udp_export_callsign;
+    }
+    if(udp_export_locator != nullptr) {
+        delete udp_export_locator;
     }
 
     if(title != nullptr) { 
@@ -263,6 +301,54 @@ SWGFT8DemodSettings::fromJsonObject(QJsonObject &pJson) {
     ::SWGSDRangel::setValue(&psk_reporter_locator, pJson["pskReporterLocator"], "QString", "QString");
     
     ::SWGSDRangel::setValue(&psk_reporter_software, pJson["pskReporterSoftware"], "QString", "QString");
+
+    udp_export_enabled = -1;
+    m_udp_export_enabled_isSet = false;
+    if (pJson.value("udpExportEnabled").isDouble()) {
+        const QJsonValue value = pJson.value("udpExportEnabled");
+        const int parsed = value.toInt(-1);
+        if (value.toDouble() == double(parsed)) {
+            setUdpExportEnabled(parsed);
+        }
+    }
+
+    delete udp_export_address;
+    udp_export_address = nullptr;
+    m_udp_export_address_isSet = false;
+    if (pJson.value("udpExportAddress").isString()) {
+        setUdpExportAddress(new QString(pJson.value("udpExportAddress").toString()));
+    }
+
+    udp_export_port = -1;
+    m_udp_export_port_isSet = false;
+    if (pJson.value("udpExportPort").isDouble()) {
+        const QJsonValue value = pJson.value("udpExportPort");
+        const int parsed = value.toInt(-1);
+        if (value.toDouble() == double(parsed)) {
+            setUdpExportPort(parsed);
+        }
+    }
+
+    delete udp_export_instance_name;
+    udp_export_instance_name = nullptr;
+    m_udp_export_instance_name_isSet = false;
+    if (pJson.value("udpExportInstanceName").isString()) {
+        setUdpExportInstanceName(new QString(pJson.value("udpExportInstanceName").toString()));
+    }
+
+    delete udp_export_callsign;
+    udp_export_callsign = nullptr;
+    m_udp_export_callsign_isSet = false;
+    if (pJson.value("udpExportCallsign").isString()) {
+        setUdpExportCallsign(new QString(pJson.value("udpExportCallsign").toString()));
+    }
+
+    delete udp_export_locator;
+    udp_export_locator = nullptr;
+    m_udp_export_locator_isSet = false;
+    if (pJson.value("udpExportLocator").isString()) {
+        setUdpExportLocator(new QString(pJson.value("udpExportLocator").toString()));
+    }
     
     ::SWGSDRangel::setValue(&rgb_color, pJson["rgbColor"], "qint32", "");
     
@@ -361,6 +447,24 @@ SWGFT8DemodSettings::asJsonObject() {
     }
     if(psk_reporter_software != nullptr && *psk_reporter_software != QString("")){
         toJsonValue(QString("pskReporterSoftware"), psk_reporter_software, obj, QString("QString"));
+    }
+    if(m_udp_export_enabled_isSet){
+        obj->insert("udpExportEnabled", QJsonValue(udp_export_enabled));
+    }
+    if(m_udp_export_address_isSet && udp_export_address != nullptr){
+        toJsonValue(QString("udpExportAddress"), udp_export_address, obj, QString("QString"));
+    }
+    if(m_udp_export_port_isSet){
+        obj->insert("udpExportPort", QJsonValue(udp_export_port));
+    }
+    if(m_udp_export_instance_name_isSet && udp_export_instance_name != nullptr){
+        toJsonValue(QString("udpExportInstanceName"), udp_export_instance_name, obj, QString("QString"));
+    }
+    if(m_udp_export_callsign_isSet && udp_export_callsign != nullptr){
+        toJsonValue(QString("udpExportCallsign"), udp_export_callsign, obj, QString("QString"));
+    }
+    if(m_udp_export_locator_isSet && udp_export_locator != nullptr){
+        toJsonValue(QString("udpExportLocator"), udp_export_locator, obj, QString("QString"));
     }
     if(m_rgb_color_isSet){
         obj->insert("rgbColor", QJsonValue(rgb_color));
@@ -600,6 +704,78 @@ SWGFT8DemodSettings::setPskReporterSoftware(QString* psk_reporter_software) {
 }
 
 qint32
+SWGFT8DemodSettings::getUdpExportEnabled() {
+    return udp_export_enabled;
+}
+void
+SWGFT8DemodSettings::setUdpExportEnabled(qint32 udp_export_enabled) {
+    this->udp_export_enabled = udp_export_enabled;
+    this->m_udp_export_enabled_isSet = true;
+}
+
+QString*
+SWGFT8DemodSettings::getUdpExportAddress() {
+    return udp_export_address;
+}
+void
+SWGFT8DemodSettings::setUdpExportAddress(QString* udp_export_address) {
+    if (this->udp_export_address != udp_export_address) {
+        delete this->udp_export_address;
+        this->udp_export_address = udp_export_address;
+    }
+    this->m_udp_export_address_isSet = (this->udp_export_address != nullptr);
+}
+
+qint32
+SWGFT8DemodSettings::getUdpExportPort() {
+    return udp_export_port;
+}
+void
+SWGFT8DemodSettings::setUdpExportPort(qint32 udp_export_port) {
+    this->udp_export_port = udp_export_port;
+    this->m_udp_export_port_isSet = true;
+}
+
+QString*
+SWGFT8DemodSettings::getUdpExportInstanceName() {
+    return udp_export_instance_name;
+}
+void
+SWGFT8DemodSettings::setUdpExportInstanceName(QString* udp_export_instance_name) {
+    if (this->udp_export_instance_name != udp_export_instance_name) {
+        delete this->udp_export_instance_name;
+        this->udp_export_instance_name = udp_export_instance_name;
+    }
+    this->m_udp_export_instance_name_isSet = (this->udp_export_instance_name != nullptr);
+}
+
+QString*
+SWGFT8DemodSettings::getUdpExportCallsign() {
+    return udp_export_callsign;
+}
+void
+SWGFT8DemodSettings::setUdpExportCallsign(QString* udp_export_callsign) {
+    if (this->udp_export_callsign != udp_export_callsign) {
+        delete this->udp_export_callsign;
+        this->udp_export_callsign = udp_export_callsign;
+    }
+    this->m_udp_export_callsign_isSet = (this->udp_export_callsign != nullptr);
+}
+
+QString*
+SWGFT8DemodSettings::getUdpExportLocator() {
+    return udp_export_locator;
+}
+void
+SWGFT8DemodSettings::setUdpExportLocator(QString* udp_export_locator) {
+    if (this->udp_export_locator != udp_export_locator) {
+        delete this->udp_export_locator;
+        this->udp_export_locator = udp_export_locator;
+    }
+    this->m_udp_export_locator_isSet = (this->udp_export_locator != nullptr);
+}
+
+qint32
 SWGFT8DemodSettings::getRgbColor() {
     return rgb_color;
 }
@@ -772,6 +948,24 @@ SWGFT8DemodSettings::isSet(){
             isObjectUpdated = true; break;
         }
         if(psk_reporter_software && *psk_reporter_software != QString("")){
+            isObjectUpdated = true; break;
+        }
+        if(m_udp_export_enabled_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_udp_export_address_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_udp_export_port_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_udp_export_instance_name_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_udp_export_callsign_isSet){
+            isObjectUpdated = true; break;
+        }
+        if(m_udp_export_locator_isSet){
             isObjectUpdated = true; break;
         }
         if(m_rgb_color_isSet){

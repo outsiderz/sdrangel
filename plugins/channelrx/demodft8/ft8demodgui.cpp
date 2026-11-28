@@ -559,6 +559,12 @@ void FT8DemodGUI::on_settings_clicked()
             changed = true;
         }
 
+        if (m_settings.m_udpExport != settings.m_udpExport)
+        {
+            m_settings.m_udpExport = settings.m_udpExport;
+            changed = true;
+        }
+
         if (settingsKeys.contains("enablePSKReporter"))
         {
             m_settings.m_enablePSKReporter = settings.m_enablePSKReporter;

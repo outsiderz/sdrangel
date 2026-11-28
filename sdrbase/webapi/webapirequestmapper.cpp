@@ -21,6 +21,8 @@
 // along with this program. If not, see <http://www.gnu.org/licenses/>.          //
 ///////////////////////////////////////////////////////////////////////////////////
 
+#include <QHostAddress>
+#include <QAbstractSocket>
 #include <QDirIterator>
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -4541,6 +4543,89 @@ bool WebAPIRequestMapper::validateWorkspaceInfo(SWGSDRangel::SWGWorkspaceInfo& w
     return true;
 }
 
+static bool isValidFT8UdpExportJson(const QJsonObject& settings)
+{
+    const auto validInteger = [&settings](
+        const QString& key, int minimum, int maximum)
+    {
+        if (!settings.contains(key)) {
+            return true;
+        }
+
+        const QJsonValue value = settings.value(key);
+
+        if (!value.isDouble()) {
+            return false;
+        }
+
+        const int parsed = value.toInt(-1);
+
+        return value.toDouble() == double(parsed)
+            && parsed >= minimum
+            && parsed <= maximum;
+    };
+
+    if (!validInteger("udpExportEnabled", 0, 1)
+        || !validInteger("udpExportPort", 1, 65535))
+    {
+        return false;
+    }
+
+    if (settings.contains("udpExportAddress"))
+    {
+        const QJsonValue value =
+            settings.value("udpExportAddress");
+
+        if (!value.isString()) {
+            return false;
+        }
+
+        QHostAddress host;
+
+        if (!host.setAddress(value.toString())
+            || host.protocol() != QAbstractSocket::IPv4Protocol
+            || host == QHostAddress::AnyIPv4
+            || host == QHostAddress::Broadcast
+            || host.isMulticast())
+        {
+            return false;
+        }
+    }
+
+    const auto validText = [&settings](
+        const QString& key, int limit)
+    {
+        if (!settings.contains(key)) {
+            return true;
+        }
+
+        const QJsonValue value = settings.value(key);
+
+        if (!value.isString()) {
+            return false;
+        }
+
+        const QString text = value.toString();
+
+        if (text.toUtf8().size() > limit) {
+            return false;
+        }
+
+        for (const QChar ch : text)
+        {
+            if (!ch.isPrint()) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    return validText("udpExportInstanceName", 64)
+        && validText("udpExportCallsign", 32)
+        && validText("udpExportLocator", 16);
+}
+
 static bool isValidDemodFilterIndex(const QJsonObject& settings)
 {
     if (!settings.contains("filterIndex")) {
@@ -4752,6 +4837,13 @@ bool WebAPIRequestMapper::appendPresetKeys(
 
             if ((settingsKey == "SSBDemodSettings" || settingsKey == "FT8DemodSettings")
                 && !isValidDemodFilterIndex(
+                    channelJson.value("config").toObject().value(settingsKey).toObject()))
+            {
+                return false;
+            }
+
+            if (settingsKey == "FT8DemodSettings"
+                && !isValidFT8UdpExportJson(
                     channelJson.value("config").toObject().value(settingsKey).toObject()))
             {
                 return false;
@@ -5091,7 +5183,9 @@ bool WebAPIRequestMapper::getChannelSettings(
         }
         else if (channelSettingsKey == "FT8DemodSettings")
         {
-            if (!isValidDemodFilterIndex(settingsJsonObject)) {
+            if (!isValidDemodFilterIndex(settingsJsonObject)
+                || !isValidFT8UdpExportJson(settingsJsonObject))
+            {
                 return false;
             }
 

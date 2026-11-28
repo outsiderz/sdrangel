@@ -105,6 +105,36 @@ FT8DemodSettings:
     pskReporterSoftware:
       type: string
       description: "Psk reporter software setting for Ft8 demod."
+    udpExportEnabled:
+      type: integer
+      format: int32
+      minimum: 0
+      maximum: 1
+      default: 0
+      description: Enable WSJT-X compatible UDP decode export (0 disabled, 1 enabled).
+    udpExportAddress:
+      type: string
+      default: "127.0.0.1"
+      description: Destination IPv4 address. Unspecified, limited broadcast and multicast addresses are not allowed.
+    udpExportPort:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 65535
+      default: 2237
+      description: Destination UDP port.
+    udpExportInstanceName:
+      type: string
+      default: ""
+      description: Optional UDP instance name prefix. Maximum 64 UTF-8 bytes. Empty uses SDRangel.
+    udpExportCallsign:
+      type: string
+      default: ""
+      description: Optional station callsign. Maximum 32 UTF-8 bytes.
+    udpExportLocator:
+      type: string
+      default: ""
+      description: Optional station locator. Maximum 16 UTF-8 bytes.
     rgbColor:
       type: integer
       description: "Display color encoded as an RGB integer."

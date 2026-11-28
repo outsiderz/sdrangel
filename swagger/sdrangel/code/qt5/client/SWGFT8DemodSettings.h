@@ -105,6 +105,30 @@ public:
     QString* getPskReporterSoftware();
     void setPskReporterSoftware(QString* psk_reporter_software);
 
+    qint32 getUdpExportEnabled();
+    void setUdpExportEnabled(qint32 udp_export_enabled);
+    bool hasUdpExportEnabled() const { return m_udp_export_enabled_isSet; }
+
+    QString* getUdpExportAddress();
+    void setUdpExportAddress(QString* udp_export_address);
+    bool hasUdpExportAddress() const { return m_udp_export_address_isSet; }
+
+    qint32 getUdpExportPort();
+    void setUdpExportPort(qint32 udp_export_port);
+    bool hasUdpExportPort() const { return m_udp_export_port_isSet; }
+
+    QString* getUdpExportInstanceName();
+    void setUdpExportInstanceName(QString* udp_export_instance_name);
+    bool hasUdpExportInstanceName() const { return m_udp_export_instance_name_isSet; }
+
+    QString* getUdpExportCallsign();
+    void setUdpExportCallsign(QString* udp_export_callsign);
+    bool hasUdpExportCallsign() const { return m_udp_export_callsign_isSet; }
+
+    QString* getUdpExportLocator();
+    void setUdpExportLocator(QString* udp_export_locator);
+    bool hasUdpExportLocator() const { return m_udp_export_locator_isSet; }
+
     qint32 getRgbColor();
     void setRgbColor(qint32 rgb_color);
 
@@ -201,6 +225,24 @@ private:
 
     QString* psk_reporter_software;
     bool m_psk_reporter_software_isSet;
+
+    qint32 udp_export_enabled;
+    bool m_udp_export_enabled_isSet;
+
+    QString* udp_export_address;
+    bool m_udp_export_address_isSet;
+
+    qint32 udp_export_port;
+    bool m_udp_export_port_isSet;
+
+    QString* udp_export_instance_name;
+    bool m_udp_export_instance_name_isSet;
+
+    QString* udp_export_callsign;
+    bool m_udp_export_callsign_isSet;
+
+    QString* udp_export_locator;
+    bool m_udp_export_locator_isSet;
 
     qint32 rgb_color;
     bool m_rgb_color_isSet;

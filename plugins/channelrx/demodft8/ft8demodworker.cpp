@@ -35,6 +35,8 @@
 
 #include "ft8demodsettings.h"
 #include "ft8demodworker.h"
+#include "decodeudpexporter.h"
+#include <QCoreApplication>
 #include "libldpc.h"
 #include "osd.h"
 
@@ -42,12 +44,14 @@ FT8DemodWorker::FT8Callback::FT8Callback(
     const QDateTime& periodTS,
     qint64 baseFrequency,
     FT8::Packing& packing,
-    const QString& name
+    const QString& name,
+    bool collectUdp
 ) :
     m_packing(packing),
     m_periodTS(periodTS),
     m_name(name),
-    m_validCallsigns(nullptr)
+    m_validCallsigns(nullptr),
+    m_collectUdp(collectUdp)
 {
     m_msgReportFT8Messages = MsgReportFT8Messages::create();
     m_msgReportFT8Messages->setBaseFrequency(baseFrequency);
@@ -86,6 +90,16 @@ int FT8DemodWorker::FT8Callback::hcb(
     {
         cycle_mu.unlock();
         return 2; // leave without reporting. Set as new decode.
+    }
+
+    if (m_collectUdp)
+    {
+        m_rawDecodes.push_back(RawDecode{
+            QString::fromStdString(msg).simplified(),
+            static_cast<int>(snr),
+            off - 0.5f,
+            hz0
+        });
     }
 
     QList<FT8Message>& ft8Messages = m_msgReportFT8Messages->getFT8Messages();
@@ -281,7 +295,12 @@ void FT8DemodWorker::processBuffer(int16_t *buffer, QDateTime periodTS)
     }
 
     int hints[2] = { 2, 0 }; // CQ
-    FT8Callback ft8Callback(periodTS, m_baseFrequency, m_packing, channelReference);
+    const bool udpEnabled = m_udpExportConfig.enabled;
+
+    FT8Callback ft8Callback(
+        periodTS, m_baseFrequency, m_packing,
+        channelReference, udpEnabled
+    );
     ft8Callback.setValidCallsigns((m_useOSD && m_verifyOSD) ? &m_validCallsigns : nullptr);
 
     if (m_decoderMode == FT8DemodSettings::DecoderModeFT8) {
@@ -412,6 +431,57 @@ void FT8DemodWorker::processBuffer(int16_t *buffer, QDateTime periodTS)
         }
     }
 
+    if (udpEnabled && m_channel)
+    {
+        try
+        {
+            if (!m_udpExporter)
+            {
+                const QString instanceId =
+                    QString("%1-%2-%3-%4")
+                    .arg(m_udpExportConfig.instanceName.isEmpty()
+                        ? QStringLiteral("SDRangel")
+                        : m_udpExportConfig.instanceName)
+                    .arg(QCoreApplication::applicationPid())
+                    .arg(channelReference)
+                    .arg(qulonglong(m_channel->getUID()));
+
+                m_udpExporter.reset(
+                    new DecodeUdpExporter(
+                        instanceId,
+                        QHostAddress(m_udpExportConfig.address),
+                        quint16(m_udpExportConfig.port)
+                    )
+                );
+            }
+
+            m_udpExporter->beginBatch(
+                ft8Callback.getReportMessage()->getBaseFrequency(),
+                decoderMode,
+                m_udpExportConfig.callsign,
+                m_udpExportConfig.locator
+            );
+
+            int exported = 0;
+
+            for (const auto& raw : ft8Callback.getRawDecodes())
+            {
+                if (m_udpExporter->sendDecode(
+                    periodTS, raw.snr, raw.dt,
+                    raw.df, raw.message))
+                {
+                    ++exported;
+                }
+            }
+
+            m_udpExporter->reportBatch(exported);
+        }
+        catch (const std::exception& e)
+        {
+            qWarning("DecodeUdpExporter: %s", e.what());
+        }
+    }
+
     delete ft8Callback.getReportMessage();
 
     if (m_recordSamples)
@@ -428,4 +498,17 @@ void FT8DemodWorker::processBuffer(int16_t *buffer, QDateTime periodTS)
         wavFileRecord->stopRecording();
         delete wavFileRecord;
     }
+}
+
+
+void FT8DemodWorker::setUdpExportConfig(
+    const FT8DecodeUdpConfig& config)
+{
+    if (!config.isValid() || m_udpExportConfig == config) {
+        return;
+    }
+
+    // Close the old destination in the worker's own thread.
+    m_udpExporter.reset();
+    m_udpExportConfig = config;
 }

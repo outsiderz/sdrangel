@@ -21,6 +21,9 @@ set(demodft8_HEADERS
 	ft8plugin.h
     ft8buffer.h
     ft8demodworker.h
+    decodeudpexporter.h
+    wsjtxudpserializer.h
+    ft8udpwebapi.h
     pskreporterworker.h
 )
 
@@ -69,6 +72,7 @@ endif()
 
 target_link_libraries(${TARGET_NAME} PRIVATE
     Qt::Core
+    Qt::Network
     ${TARGET_LIB}
 	sdrbase
 	${TARGET_LIB_GUI}

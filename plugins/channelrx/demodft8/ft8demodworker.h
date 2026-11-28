@@ -22,6 +22,8 @@
 
 #include <QObject>
 #include <QSet>
+#include <QList>
+#include <memory>
 
 #include "ft8.h"
 #include "ft4.h"
@@ -33,6 +35,7 @@ class QDateTime;
 class MessageQueue;
 class MsgReportFT8Messages;
 class ChannelAPI;
+class DecodeUdpExporter;
 
 class FT8DemodWorker : public QObject
 {
@@ -42,6 +45,7 @@ public:
     ~FT8DemodWorker();
 
     void processBuffer(int16_t *buffer, QDateTime periodTS);
+    void setUdpExportConfig(const FT8DecodeUdpConfig& config);
     void setRecordSamples(bool recordSamples) { m_recordSamples = recordSamples; }
     void setLogMessages(bool logMessages) { m_logMessages = logMessages; }
     void setEnablePskReporter(bool enablePskReporter) { m_enablePskReporter = enablePskReporter; }
@@ -68,7 +72,8 @@ private:
             (const QDateTime& periodTS,
             qint64 baseFrequency,
             FT8::Packing& packing,
-            const QString& name
+            const QString& name,
+            bool collectUdp
         );
         virtual int hcb(
             int *a91,
@@ -79,6 +84,17 @@ private:
             int pass,
             int correct_bits
         );
+        struct RawDecode {
+            QString message;
+            int snr;
+            float dt;
+            float df;
+        };
+
+        const QList<RawDecode>& getRawDecodes() const {
+            return m_rawDecodes;
+        }
+
         virtual QString get_name();
         const std::map<std::string, bool>& getMsgMap() { return cycle_already; }
         MsgReportFT8Messages *getReportMessage() { return m_msgReportFT8Messages; }
@@ -92,6 +108,8 @@ private:
         const QDateTime& m_periodTS;
         QString m_name;
         const QSet<QString> *m_validCallsigns;
+        bool m_collectUdp;
+        QList<RawDecode> m_rawDecodes;
     };
 
     void processFT8(int16_t *buffer, int frameSampleCount, FT8Callback& ft8Callback, const int *hints);
@@ -121,6 +139,8 @@ private:
     MessageQueue *m_pskReportingMessageQueue;
     ChannelAPI *m_channel;
     QSet<QString> m_validCallsigns;
+    FT8DecodeUdpConfig m_udpExportConfig;
+    std::unique_ptr<DecodeUdpExporter> m_udpExporter;
 };
 
 #endif // INCLUDE_FT8DEMODWORKER_H

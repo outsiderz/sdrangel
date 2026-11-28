@@ -51,6 +51,33 @@ struct FT8DemodBandPreset
     int m_channelOffset;
 };
 
+struct FT8DecodeUdpConfig
+{
+    bool enabled = false;
+    QString address = QStringLiteral("127.0.0.1");
+    quint32 port = 2237;
+    QString instanceName;
+    QString callsign;
+    QString locator;
+
+    bool isValid() const;
+
+    bool operator==(const FT8DecodeUdpConfig& other) const
+    {
+        return enabled == other.enabled
+            && address == other.address
+            && port == other.port
+            && instanceName == other.instanceName
+            && callsign == other.callsign
+            && locator == other.locator;
+    }
+
+    bool operator!=(const FT8DecodeUdpConfig& other) const
+    {
+        return !(*this == other);
+    }
+};
+
 class FT8DemodSettings
 {
 public:
@@ -104,6 +131,7 @@ public:
     unsigned int m_filterIndex;
     QList<FT8DemodBandPreset> m_ft8BandPresets;
     QList<FT8DemodBandPreset> m_ft4BandPresets;
+    FT8DecodeUdpConfig m_udpExport;
     bool m_enablePSKReporter;
     QString m_pskReporterCallsign;
     QString m_pskReporterLocator;
