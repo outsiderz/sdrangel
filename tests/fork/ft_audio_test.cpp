@@ -121,9 +121,8 @@ void verify(bool ft4)
     params.npasses_one = 1;
     params.use_osd = 0;
     params.use_hints = 0;
-    // Diagnostic only: isolate FT4's optional input rate reduction.
-    // Keep decoding assertions and the FT8 control unchanged.
-    if (ft4) params.do_reduce = 0;
+    // Exercise production FT4 resampling rather than bypassing it.
+    if (ft4) params.do_reduce = 1;
     const int hints[] = {0};
     decoder.entry(samples.data(), int(samples.size()), start, rate,
                   900, 1100, hints, hints, 10.0, 10.0, &receiver, 0, nullptr);
