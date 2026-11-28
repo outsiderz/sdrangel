@@ -15,7 +15,7 @@ jobs:
   settings:
     if: github.repository == 'outsiderz/sdrangel'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -33,7 +33,7 @@ jobs:
           PACKAGE: ${{ matrix.package }}
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++ pkg-config "$PACKAGE"
+          sudo apt-get install -y g++ pkg-config cmake ninja-build "$PACKAGE"
       - name: Compile production settings and REST model
         env:
           QT: ${{ matrix.qt }}
@@ -57,16 +57,36 @@ jobs:
           printf '#pragma once\n#define SDRBASE_API\n#define SWG_API\n' > "$fixture/export.h"
           swg=swagger/sdrangel/code/qt5/client
           plugin=plugins/channelrx/demodft8
-          g++ -std=c++17 -fPIC -no-pie -O1 -g -ffunction-sections -fdata-sections \
-            -I"$fixture" -I"$plugin" -Isdrbase -I"$swg" \
-            -include sstream -include QDataStream \
-            tests/fork/ft8_settings_test.cpp "$plugin/ft8demodsettings.cpp" \
-            sdrbase/util/simpleserializer.cpp sdrbase/util/maidenhead.cpp \
-            "$swg"/SWGFT8DemodSettings.cpp "$swg"/SWGChannelMarker.cpp \
-            "$swg"/SWGGLSpectrum.cpp "$swg"/SWGRollupState.cpp \
-            "$swg"/SWGRollupChildState.cpp "$swg"/SWGSpectrum*cpp \
-            "$swg"/SWGHelpers.cpp "$swg"/SWGModelFactory.cpp \
-            -Wl,--gc-sections $(pkg-config --cflags --libs "${QT}Core" "${QT}Gui" "${QT}Network") \
-            -o "$RUNNER_TEMP/ft8-settings-test"
+          # The upstream swagger target compiles all client .cpp files.
+          # SWGModelFactory is inline in its header and references every model.
+          cat > "$fixture/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(ForkFT8Settings LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+          find_package(${QT_PACKAGE} REQUIRED COMPONENTS Core Gui Network)
+          file(GLOB SWAGGER_SOURCES "${REPO}/swagger/sdrangel/code/qt5/client/*.cpp")
+          add_library(swagger_test STATIC ${SWAGGER_SOURCES})
+          target_include_directories(swagger_test PUBLIC
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${REPO}/swagger/sdrangel/code/qt5/client")
+          target_link_libraries(swagger_test PUBLIC ${QT_PACKAGE}::Core ${QT_PACKAGE}::Network)
+          target_compile_options(swagger_test PRIVATE -O0)
+          add_executable(ft8-settings-test
+            "${REPO}/tests/fork/ft8_settings_test.cpp"
+            "${REPO}/plugins/channelrx/demodft8/ft8demodsettings.cpp"
+            "${REPO}/sdrbase/util/simpleserializer.cpp"
+            "${REPO}/sdrbase/util/maidenhead.cpp")
+          target_include_directories(ft8-settings-test PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}" "${REPO}/sdrbase"
+            "${REPO}/plugins/channelrx/demodft8")
+          target_compile_options(ft8-settings-test PRIVATE -include sstream -include QDataStream)
+          target_link_libraries(ft8-settings-test PRIVATE swagger_test ${QT_PACKAGE}::Gui)
+          set_target_properties(ft8-settings-test PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/..")
+          EOF
+          cmake -S "$fixture" -B "$RUNNER_TEMP/ft8-build" -G Ninja \
+            -DREPO="$GITHUB_WORKSPACE" -DQT_PACKAGE="$QT"
+          cmake --build "$RUNNER_TEMP/ft8-build" --parallel 2
       - name: Run settings regression
         run: '"$RUNNER_TEMP/ft8-settings-test"'
