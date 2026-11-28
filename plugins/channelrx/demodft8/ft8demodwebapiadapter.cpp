@@ -32,8 +32,8 @@ int FT8DemodWebAPIAdapter::webapiSettingsGet(
         QString& errorMessage)
 {
     (void) errorMessage;
-    response.setSsbDemodSettings(new SWGSDRangel::SWGSSBDemodSettings());
-    response.getSsbDemodSettings()->init();
+    response.setFt8DemodSettings(new SWGSDRangel::SWGFT8DemodSettings());
+    response.getFt8DemodSettings()->init();
     FT8Demod::webapiFormatChannelSettings(response, m_settings);
 
     return 200;

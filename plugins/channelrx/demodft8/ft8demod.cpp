@@ -566,7 +566,7 @@ void FT8Demod::webapiFormatChannelSettings(SWGSDRangel::SWGChannelSettings& resp
     response.getFt8DemodSettings()->setUseOsd(settings.m_useOSD ? 1 : 0);
     response.getFt8DemodSettings()->setOsdDepth(settings.m_osdDepth);
     response.getFt8DemodSettings()->setOsdLdpcThreshold(settings.m_osdLDPCThreshold);
-    response.getFt8DemodSettings()->setUseOsd(settings.m_verifyOSD ? 1 : 0);
+    response.getFt8DemodSettings()->setVerifyOsd(settings.m_verifyOSD ? 1 : 0);
     response.getFt8DemodSettings()->setEnablePskReporter(settings.m_enablePSKReporter ? 1 : 0);
     if (response.getFt8DemodSettings()->getPskReporterCallsign()) {
         *response.getFt8DemodSettings()->getPskReporterCallsign() = settings.m_pskReporterCallsign;
@@ -737,7 +737,7 @@ void FT8Demod::webapiFormatChannelSettings(
     if (channelSettingsKeys.contains("inputFrequencyOffset") || force) {
         swgFT8DemodSettings->setInputFrequencyOffset(settings.m_inputFrequencyOffset);
     }
-    if (channelSettingsKeys.contains("filteIndex") || force) {
+    if (channelSettingsKeys.contains("filterIndex") || force) {
         swgFT8DemodSettings->setFilterIndex(settings.m_filterIndex);
     }
     if (channelSettingsKeys.contains("spanLog2") || force) {
@@ -750,7 +750,7 @@ void FT8Demod::webapiFormatChannelSettings(
         swgFT8DemodSettings->setLowCutoff(settings.m_filterBank[settings.m_filterIndex].m_lowCutoff);
     }
     if (channelSettingsKeys.contains("fftWindow") || force) {
-        swgFT8DemodSettings->setLowCutoff(settings.m_filterBank[settings.m_filterIndex].m_fftWindow);
+        swgFT8DemodSettings->setFftWindow((int) settings.m_filterBank[settings.m_filterIndex].m_fftWindow);
     }
     if (channelSettingsKeys.contains("volume") || force) {
         swgFT8DemodSettings->setVolume(settings.m_volume);
@@ -762,7 +762,7 @@ void FT8Demod::webapiFormatChannelSettings(
         swgFT8DemodSettings->setRecordWav(settings.m_recordWav ? 1 : 0);
     }
     if (channelSettingsKeys.contains("logMessages") || force) {
-        swgFT8DemodSettings->setRecordWav(settings.m_logMessages ? 1 : 0);
+        swgFT8DemodSettings->setLogMessages(settings.m_logMessages ? 1 : 0);
     }
     if (channelSettingsKeys.contains("nbDecoderThreads") || force) {
         swgFT8DemodSettings->setNbDecoderThreads(settings.m_nbDecoderThreads);
@@ -820,7 +820,7 @@ void FT8Demod::webapiFormatChannelSettings(
         swgFT8DemodSettings->setStreamIndex(settings.m_streamIndex);
     }
 
-    if (settings.m_spectrumGUI && (channelSettingsKeys.contains("spectrunConfig") || force))
+    if (settings.m_spectrumGUI && (channelSettingsKeys.contains("spectrumConfig") || force))
     {
         SWGSDRangel::SWGGLSpectrum *swgGLSpectrum = new SWGSDRangel::SWGGLSpectrum();
         settings.m_spectrumGUI->formatTo(swgGLSpectrum);
