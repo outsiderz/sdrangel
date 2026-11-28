@@ -1,0 +1,75 @@
+name: Fork FT4 FT8 decoder tests
+on:
+  push:
+    branches: ['maintenance/**']
+    paths:
+      - 'ft8/**'
+      - 'tests/fork/ft_decoder_test.cpp'
+      - 'sdrbase/util/timeutil*'
+      - 'exports/export.h'
+      - '.github/workflows/fork-ft-decoder.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  decoder:
+    if: github.repository == 'outsiderz/sdrangel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - qt: Qt5
+            package: qtbase5-dev
+          - qt: Qt6
+            package: qt6-base-dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libfftw3-dev libboost-dev pkg-config "$PACKAGE"
+      - name: Build production decoder library and tests
+        env:
+          QT: ${{ matrix.qt }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ft-decoder-src"
+          cat > "$RUNNER_TEMP/ft-decoder-src/CMakeLists.txt" <<'EOF'
+          cmake_minimum_required(VERSION 3.16)
+          project(ForkFTDecoder LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 17)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(CMAKE_AUTOMOC ON)
+          set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+          find_package(${QT_PACKAGE} REQUIRED COMPONENTS Core)
+          find_package(PkgConfig REQUIRED)
+          pkg_check_modules(FFTW REQUIRED IMPORTED_TARGET fftw3f)
+          set(FT "${REPO}/ft8")
+          add_library(decoder STATIC
+            "${FT}/arrays.cpp" "${FT}/fft.cpp" "${FT}/ft4.cpp"
+            "${FT}/fftbuffers.cpp" "${FT}/ft8.cpp" "${FT}/ft8plan.cpp"
+            "${FT}/ft8plans.cpp" "${FT}/ft8stats.cpp" "${FT}/libldpc.cpp"
+            "${FT}/osd.cpp" "${FT}/packing.cpp" "${FT}/pack0.cpp"
+            "${FT}/unpack0.cpp" "${FT}/util.cpp"
+            "${FT}/ft4.h" "${FT}/ft8.h"
+            "${REPO}/sdrbase/util/timeutil.cpp")
+          target_include_directories(decoder PUBLIC
+            "${FT}" "${REPO}/exports" "${REPO}/sdrbase")
+          target_link_libraries(decoder PUBLIC ${QT_PACKAGE}::Core PkgConfig::FFTW)
+          add_executable(ft-decoder-test "${REPO}/tests/fork/ft_decoder_test.cpp")
+          target_link_libraries(ft-decoder-test PRIVATE decoder)
+          enable_testing()
+          add_test(NAME ft-decoder COMMAND ft-decoder-test)
+          set_tests_properties(ft-decoder PROPERTIES TIMEOUT 60)
+          EOF
+          cmake -S "$RUNNER_TEMP/ft-decoder-src" -B "$RUNNER_TEMP/ft-decoder-build" -G Ninja \
+            -DREPO="$GITHUB_WORKSPACE" -DQT_PACKAGE="$QT" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/ft-decoder-build" --parallel 2
+      - name: Run FT4 and FT8 regression cases
+        run: ctest --test-dir "$RUNNER_TEMP/ft-decoder-build" --output-on-failure --verbose
