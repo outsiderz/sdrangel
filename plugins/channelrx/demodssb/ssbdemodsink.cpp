@@ -169,7 +169,9 @@ void SSBDemodSink::processOneSample(Complex &ci)
         }
 
         float agcVal = m_agcActive ? m_agc.feedAndGetValue(sideband[i]) : 1.0;
-        fftfilt::cmplx& delayedSample = m_squelchDelayLine.readBack(m_agc.getStepDownDelay());
+        const fftfilt::cmplx& delayedSample = m_agcActive
+            ? m_squelchDelayLine.readBack(m_agc.getStepDownDelay())
+            : sideband[i];
         m_audioActive = delayedSample.real() != 0.0;
 
         // Prevent overload based on squared magnitude variation
