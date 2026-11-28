@@ -92,7 +92,7 @@ bool RigCtlServerSettings::deserialize(const QByteArray& data)
         uint32_t utmp;
         QString strtmp;
 
-        d.readU32(2, &utmp, 0);
+        d.readU32(1, &utmp, 0);
 
         if ((utmp > 1023) && (utmp < 65535)) {
             m_rigCtlPort = utmp;

@@ -34,7 +34,7 @@ struct RigCtlServerSettings
         MESSAGE_CLASS_DECLARATION
 
     public:
-        bool getIndex() const { return m_index; }
+        int getIndex() const { return m_index; }
 
         static MsgChannelIndexChange* create(int index) {
             return new MsgChannelIndexChange(index);

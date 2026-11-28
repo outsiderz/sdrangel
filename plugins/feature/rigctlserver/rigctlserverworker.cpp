@@ -19,11 +19,19 @@
 
 #include <QDebug>
 #include <QTcpServer>
+#include <QThread>
 #include <QTcpSocket>
+#include <QPointer>
+#include <QScopedValueRollback>
 #include <QEventLoop>
 #include <QTimer>
 
 #include <cmath>
+#include <algorithm>
+#include <memory>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QRegularExpression>
 
 #include "SWGDeviceState.h"
 #include "SWGSuccessResponse.h"
@@ -77,31 +85,74 @@ void RigCtlServerWorker::reset()
 
 bool RigCtlServerWorker::startWork()
 {
+    Q_ASSERT(QThread::currentThread() == thread());
+
     QMutexLocker mutexLocker(&m_mutex);
-    connect(&m_inputMessageQueue, SIGNAL(messageEnqueued()), this, SLOT(handleInputMessages()));
+
+    if (m_running) {
+        return true;
+    }
+
+    connect(
+        &m_inputMessageQueue,
+        SIGNAL(messageEnqueued()),
+        this,
+        SLOT(handleInputMessages()),
+        Qt::QueuedConnection
+    );
+
     m_running = true;
-    return m_running;
+
+    qDebug("RigCtlServerWorker::startWork: owner thread confirmed");
+
+    return true;
 }
 
 void RigCtlServerWorker::stopWork()
 {
+    Q_ASSERT(QThread::currentThread() == thread());
+
     QMutexLocker mutexLocker(&m_mutex);
-    disconnect(&m_inputMessageQueue, SIGNAL(messageEnqueued()), this, SLOT(handleInputMessages()));
-    restartServer(false, 0);
+
     m_running = false;
+
+    disconnect(
+        &m_inputMessageQueue,
+        SIGNAL(messageEnqueued()),
+        this,
+        SLOT(handleInputMessages())
+    );
+
+    restartServer(false, 0);
+
+    m_inputMessageQueue.clear();
+    m_hamlibRxSession = false;
+
+    qDebug("RigCtlServerWorker::stopWork: sockets released in owner thread");
 }
 
 void RigCtlServerWorker::handleInputMessages()
 {
-	Message* message;
+    Q_ASSERT(QThread::currentThread() == thread());
 
-	while ((message = m_inputMessageQueue.pop()))
-	{
-		if (!handleMessage(*message)) {
-			qDebug("%s: unhandled message: %s", Q_FUNC_INFO, message->getIdentifier());
-		}
-		delete message;
-	}
+    if (!m_running) {
+        return;
+    }
+
+    Message *message;
+
+    while (m_running && (message = m_inputMessageQueue.pop()))
+    {
+        if (!handleMessage(*message)) {
+            qDebug(
+                "%s: unhandled message: %s",
+                Q_FUNC_INFO,
+                message->getIdentifier()
+            );
+        }
+
+        delete message;
+    }
 }
 
 bool RigCtlServerWorker::handleMessage(const Message& cmd)
@@ -141,13 +192,16 @@ void RigCtlServerWorker::applySettings(const RigCtlServerSettings& settings, con
 
 void RigCtlServerWorker::restartServer(bool enabled, uint32_t port)
 {
+    Q_ASSERT(QThread::currentThread() == thread());
     if (m_tcpServer)
     {
         if (m_clientConnection)
         {
-            m_clientConnection->close();
-            delete m_clientConnection;
+            QTcpSocket *socket = m_clientConnection;
             m_clientConnection = nullptr;
+            disconnect(socket, nullptr, this, nullptr);
+            socket->abort();
+            socket->deleteLater();
         }
 
         disconnect(m_tcpServer, &QTcpServer::newConnection, this, &RigCtlServerWorker::acceptConnection);
@@ -161,7 +215,7 @@ void RigCtlServerWorker::restartServer(bool enabled, uint32_t port)
         qDebug() << "RigCtlServerWorker::restartServer: server enabled on port " << port;
         m_tcpServer = new QTcpServer(this);
 
-        if (!m_tcpServer->listen(QHostAddress::Any, port)) {
+        if (!m_tcpServer->listen(QHostAddress::LocalHost, port)) {
             qWarning("RigCtrl failed to listen on port %u. Check it is not already in use.", port);
         } else {
             connect(m_tcpServer, &QTcpServer::newConnection, this, &RigCtlServerWorker::acceptConnection);
@@ -176,162 +230,490 @@ void RigCtlServerWorker::restartServer(bool enabled, uint32_t port)
 void RigCtlServerWorker::acceptConnection()
 {
     QMutexLocker mutexLocker(&m_mutex);
-    m_clientConnection = m_tcpServer->nextPendingConnection();
 
-    if (!m_clientConnection) {
+    if (!m_tcpServer) {
         return;
     }
 
-    connect(m_clientConnection, &QIODevice::readyRead, this, &RigCtlServerWorker::getCommand);
-    connect(m_clientConnection, &QAbstractSocket::disconnected, m_clientConnection, &QObject::deleteLater);
+    while (m_tcpServer->hasPendingConnections())
+    {
+        QTcpSocket *socket =
+            m_tcpServer->nextPendingConnection();
+
+        if (!socket) {
+            break;
+        }
+
+        if (m_clientConnection || m_processingCommands)
+        {
+            socket->abort();
+            socket->deleteLater();
+            continue;
+        }
+
+        m_clientConnection = socket;
+        m_hamlibRxSession = false;
+        socket->setReadBufferSize(65536);
+
+        connect(
+            socket,
+            &QIODevice::readyRead,
+            this,
+            &RigCtlServerWorker::getCommand
+        );
+
+        connect(
+            socket,
+            &QAbstractSocket::disconnected,
+            this,
+            [this, socket]()
+            {
+                QMutexLocker locker(&m_mutex);
+
+                if (m_clientConnection == socket) {
+                    m_clientConnection = nullptr;
+                }
+
+                socket->deleteLater();
+            }
+        );
+    }
 }
 
 // Get rigctl command and start processing it
 void RigCtlServerWorker::getCommand()
 {
     QMutexLocker mutexLocker(&m_mutex);
-    char cmd[m_CmdLength];
-    qint64 len;
-    rig_errcode_e rigCtlRC;
-    char response[m_ResponseLength];
-    std::fill(response, response + m_ResponseLength, '\0');
 
-    // Get rigctld command from client
-    len = m_clientConnection->readLine(cmd, sizeof(cmd));
-
-    if (len != -1)
-    {
-        //qDebug() << "RigCtrl::getCommand - " << cmd;
-        if (!strncmp(cmd, "F ", 2) || !strncmp(cmd, "set_freq ", 9))
-        {
-            // Set frequency
-            double targetFrequency = atof(cmd[0] == 'F' ? &cmd[2] : &cmd[9]);
-            setFrequency(targetFrequency, rigCtlRC);
-            snprintf(response, sizeof(response), "RPRT %d\n", rigCtlRC);
-        }
-        else if (!strncmp(cmd, "f", 1) || !strncmp(cmd, "get_freq", 8))
-        {
-            // Get frequency - need to add centerFrequency and inputFrequencyOffset
-            double frequency;
-
-            if (getFrequency(frequency, rigCtlRC)) {
-                snprintf(response, sizeof(response), "%u\n", (unsigned int) frequency);
-            } else {
-                snprintf(response, sizeof(response), "RPRT %d\n", rigCtlRC);
-            }
-        }
-        else if (!strncmp(cmd, "M ?", 3) || !(strncmp(cmd, "set_mode ?", 10)))
-        {
-            // Return list of modes supported
-            char *p = response;
-
-            for (int i = 0; m_modeMap[i].mode != nullptr; i++) {
-                p += sprintf(p, "%s ", m_modeMap[i].mode);
-            }
-
-            p += sprintf(p, "\n");
-        }
-        else if (!strncmp(cmd, "M ", 2) || !(strncmp(cmd, "set_mode ", 9)))
-        {
-            // Set mode
-            // Map rigctrl mode name to SDRangel modem name
-            const char *targetModem = nullptr;
-            const char *targetMode = nullptr;
-            int targetBW = -1;
-            char *p = (cmd[0] == 'M' ? &cmd[2] : &cmd[9]);
-            int i, l;
-
-            for (i = 0; m_modeMap[i].mode != nullptr; i++)
-            {
-                l = strlen(m_modeMap[i].mode);
-
-                if (!strncmp(p, m_modeMap[i].mode, l))
-                {
-                    targetMode = m_modeMap[i].mode;
-                    targetModem = m_modeMap[i].modem;
-                    p += l;
-                    break;
-                }
-            }
-
-            // Save bandwidth, if given
-            while(isspace(*p)) {
-                p++;
-            }
-
-            if (isdigit(*p))
-            {
-                targetBW = atoi(p);
-            }
-
-            if (m_modeMap[i].modem != nullptr)
-            {
-                changeModem(targetMode, targetModem, targetBW, rigCtlRC);
-                snprintf(response, sizeof(response), "RPRT %d\n", rigCtlRC);
-            }
-            else
-            {
-                snprintf(response, sizeof(response), "RPRT %d\n", RIG_EINVAL);
-                m_clientConnection->write(response, strlen(response));
-            }
-        }
-        else if (!strncmp(cmd, "m", 1) || !(strncmp(cmd, "get_mode", 8)))
-        {
-            // Get mode
-            const char *mode;
-            double passband;
-
-            if (getMode(&mode, passband, rigCtlRC))
-            {
-                if (passband < 0) {
-                    snprintf(response, sizeof(response), "%s\n", mode);
-                } else {
-                    snprintf(response, sizeof(response), "%s %u\n", mode, (unsigned int) passband);
-                }
-            }
-            else
-            {
-                snprintf(response, sizeof(response), "RPRT %d\n", rigCtlRC);
-            }
-        }
-        else if (!strncmp(cmd, "set_powerstat 0", 15))
-        {
-            // Power off radio
-            setPowerOff(rigCtlRC);
-            snprintf(response, sizeof(response), "RPRT %d\n", rigCtlRC);
-        }
-        else if (!strncmp(cmd, "set_powerstat 1", 15))
-        {
-            // Power on radio
-            setPowerOn(rigCtlRC);
-            snprintf(response, sizeof(response), "RPRT %d\n", rigCtlRC);
-        }
-        else if (!strncmp(cmd, "get_powerstat", 13))
-        {
-            // Return if powered on or off
-            bool power;
-            if (getPower(power, rigCtlRC))
-            {
-                if (power) {
-                    snprintf(response, sizeof(response), "1\n");
-                } else {
-                    snprintf(response, sizeof(response), "0\n");
-                }
-            }
-            else
-            {
-                snprintf(response, sizeof(response), "RPRT %d\n", rigCtlRC);
-            }
-        }
-        else
-        {
-            // Unimplemented command
-            snprintf(response, sizeof(response), "RPRT %d\n", RIG_ENIMPL);
-            m_clientConnection->write(response, strlen(response));
-        }
+    if (!m_clientConnection || m_processingCommands) {
+        return;
     }
 
-    m_clientConnection->write(response, strlen(response));
+    QScopedValueRollback<bool> processing(
+        m_processingCommands, true
+    );
+
+    QPointer<QTcpSocket> socket(m_clientConnection);
+
+    const auto status = [](int rc) {
+        return QByteArray("RPRT ")
+            + QByteArray::number(rc) + "\n";
+    };
+
+    // Conservative CAT window for an existing RX SSB channel.
+    const auto rxWindow = [this](double& lo, double& hi)
+    {
+        SWGSDRangel::SWGDeviceSet device;
+        SWGSDRangel::SWGErrorResponse error;
+
+        if (m_webAPIAdapterInterface->devicesetGet(
+                m_settings.m_deviceIndex,
+                device,
+                error
+            ) / 100 != 2) {
+            return false;
+        }
+
+        std::unique_ptr<QJsonObject> obj(
+            device.asJsonObject()
+        );
+
+        if (!obj) {
+            return false;
+        }
+
+        const auto channels =
+            obj->value("channels").toArray();
+
+        const int index = m_settings.m_channelIndex;
+
+        if (index < 0 || index >= channels.size()) {
+            return false;
+        }
+
+        const auto channel =
+            channels.at(index).toObject();
+
+        const auto sampling =
+            obj->value("samplingDevice").toObject();
+
+        if (
+            channel.value("id").toString() != "SSBDemod"
+            || channel.value("direction").toInt(-1) != 0
+            || sampling.value("direction").toInt(-1) != 0
+        ) {
+            return false;
+        }
+
+        const double center =
+            sampling.value("centerFrequency").toDouble(-1);
+
+        const double bandwidth =
+            sampling.value("bandwidth").toDouble(-1);
+
+        const double offset = std::min(
+            static_cast<double>(
+                m_settings.m_maxFrequencyOffset
+            ),
+            bandwidth / 2.0 - 3000.0
+        );
+
+        if (
+            !std::isfinite(center)
+            || center <= 0
+            || !std::isfinite(offset)
+            || offset <= 0
+        ) {
+            return false;
+        }
+
+        lo = std::max(1.0, std::ceil(center - offset));
+        hi = std::floor(center + offset);
+
+        return hi >= lo;
+    };
+
+    while (socket && m_clientConnection == socket.data())
+    {
+        if (!socket->canReadLine())
+        {
+            if (socket->bytesAvailable() >= m_CmdLength) {
+                socket->abort();
+            }
+
+            break;
+        }
+
+        QByteArray line = socket->readLine(m_CmdLength + 1);
+
+        if (
+            line.size() > static_cast<int>(m_CmdLength)
+            || !line.endsWith('\n')
+        ) {
+            socket->abort();
+            break;
+        }
+
+        if (line.contains('\0')) {
+            socket->write(status(RIG_EINVAL));
+            continue;
+        }
+
+        line = line.trimmed().simplified();
+
+        if (line.startsWith('\\')) {
+            line.remove(0, 1);
+        }
+
+        const auto args = line.split(' ');
+        const QByteArray cmd = args.value(0);
+
+        QByteArray response;
+        rig_errcode_e rc = RIG_ENIMPL;
+        bool closeSession = false;
+
+        if (cmd == "chk_vfo" && args.size() == 1)
+        {
+            response = "0\n";
+        }
+        else if (cmd == "dump_state" && args.size() == 1)
+        {
+            double lo, hi;
+
+            if (!rxWindow(lo, hi))
+            {
+                response = status(RIG_ENIMPL);
+            }
+            else
+            {
+                m_hamlibRxSession = true;
+
+                response = "1\n0\n0\n";
+
+                response += QByteArray::number(lo, 'f', 6);
+                response += " ";
+                response += QByteArray::number(hi, 'f', 6);
+
+                response +=
+                    " 0xc -1 -1 0x1 0x1\n"
+                    "0 0 0 0 0 0 0\n"
+                    "0 0 0 0 0 0 0\n"
+                    "0xc 1\n"
+                    "0xc 0\n"
+                    "0 0\n"
+                    "0xc 3000\n"
+                    "0xc 2400\n"
+                    "0xc 1800\n"
+                    "0 0\n"
+                    "0\n0\n0\n0\n0\n0\n"
+                    "0x0\n0x0\n0x0\n"
+                    "0x0\n0x0\n0x0\n"
+                    "vfo_ops=0x0\n"
+                    "ptt_type=0x0\n"
+                    "targetable_vfo=0x0\n"
+                    "has_set_vfo=0\n"
+                    "has_get_vfo=1\n"
+                    "has_set_freq=1\n"
+                    "has_get_freq=1\n"
+                    "has_set_conf=0\n"
+                    "has_get_conf=0\n"
+                    "has_power2mW=0\n"
+                    "has_mW2power=0\n"
+                    "has_get_ant=0\n"
+                    "has_set_ant=0\n"
+                    "timeout=1000\n"
+                    "rig_model=0\n"
+                    "rigctld_version=SDRangel RX\n"
+                    "done\n";
+            }
+        }
+        else if (
+            (cmd == "f" || cmd == "get_freq")
+            && args.size() == 1
+        )
+        {
+            double frequency;
+
+            if (getFrequency(frequency, rc))
+            {
+                response = std::isfinite(frequency)
+                    ? QByteArray::number(
+                        frequency, 'f', 0
+                      ) + "\n"
+                    : status(RIG_EINVAL);
+            }
+            else {
+                response = status(rc);
+            }
+        }
+        else if (
+            cmd == "F" || cmd == "set_freq"
+        )
+        {
+            static const QRegularExpression pattern(
+                QStringLiteral(R"(^[0-9]+(?:\.0+)?$)")
+            );
+
+            bool ok = false;
+
+            const double frequency =
+                args.value(1).toDouble(&ok);
+
+            if (
+                args.size() != 2
+                || !ok
+                || !pattern.match(
+                    QString::fromLatin1(args.value(1))
+                ).hasMatch()
+                || !std::isfinite(frequency)
+                || frequency <= 0
+                || frequency > 9007199254740991.0
+            ) {
+                response = status(RIG_EINVAL);
+            }
+            else
+            {
+                double lo, hi;
+
+                if (
+                    m_hamlibRxSession
+                    && (
+                        !rxWindow(lo, hi)
+                        || frequency < lo
+                        || frequency > hi
+                    )
+                ) {
+                    response = status(RIG_ERJCTED);
+                }
+                else
+                {
+                    setFrequency(frequency, rc);
+                    response = status(rc);
+                }
+            }
+        }
+        else if (
+            (cmd == "M" || cmd == "set_mode")
+            && args.size() == 2
+            && args.value(1) == "?"
+        )
+        {
+            if (m_hamlibRxSession) {
+                response = "LSB USB \n";
+            }
+            else
+            {
+                for (
+                    int i = 0;
+                    m_modeMap[i].mode != nullptr;
+                    ++i
+                ) {
+                    response += m_modeMap[i].mode;
+                    response += ' ';
+                }
+
+                response += '\n';
+            }
+        }
+        else if (cmd == "M" || cmd == "set_mode")
+        {
+            int bandwidth = -1;
+            bool ok = args.size() == 2;
+
+            if (args.size() == 3) {
+                bandwidth = args.at(2).toInt(&ok);
+            }
+
+            const auto mode = args.value(1);
+
+            int i = 0;
+
+            while (
+                m_modeMap[i].mode
+                && mode != m_modeMap[i].mode
+            ) {
+                ++i;
+            }
+
+            if (
+                !ok
+                || bandwidth < -1
+                || !m_modeMap[i].mode
+            ) {
+                response = status(RIG_EINVAL);
+            }
+            else
+            {
+                double lo, hi;
+
+                if (
+                    m_hamlibRxSession
+                    && (
+                        !rxWindow(lo, hi)
+                        || (mode != "USB" && mode != "LSB")
+                        || (
+                            bandwidth != -1
+                            && bandwidth != 0
+                            && bandwidth != 1800
+                            && bandwidth != 2400
+                            && bandwidth != 3000
+                        )
+                    )
+                ) {
+                    response = status(RIG_ERJCTED);
+                }
+                else
+                {
+                    changeModem(
+                        m_modeMap[i].mode,
+                        m_modeMap[i].modem,
+                        bandwidth,
+                        rc
+                    );
+
+                    response = status(rc);
+                }
+            }
+        }
+        else if (
+            (cmd == "m" || cmd == "get_mode")
+            && args.size() == 1
+        )
+        {
+            const char* mode = nullptr;
+            double passband = 0;
+
+            if (getMode(&mode, passband, rc))
+            {
+                response = QByteArray(mode) + "\n";
+                response += QByteArray::number(
+                    std::max(0.0, passband), 'f', 0
+                );
+                response += "\n";
+            }
+            else {
+                response = status(rc);
+            }
+        }
+        else if (
+            cmd == "get_powerstat"
+            && args.size() == 1
+        )
+        {
+            bool power;
+
+            response = getPower(power, rc)
+                ? QByteArray(power ? "1\n" : "0\n")
+                : status(rc);
+        }
+        else if (cmd == "q" || cmd == "quit")
+        {
+            response = status(RIG_OK);
+            closeSession = true;
+        }
+        else if (m_hamlibRxSession)
+        {
+            if (line == "v" || line == "get_vfo") {
+                response = "VFOA\n";
+            }
+            else if (line == "get_lock_mode") {
+                // Hamlib NET rigctl expects a value and a status line.
+                // RX CAT profile has no mode lock.
+                response = "0\nRPRT 0\n";
+            }
+            else if (
+                line == "s" || line == "get_split_vfo"
+            ) {
+                response = "0\nNone\n";
+            }
+            else if (
+                line == "t" || line == "get_ptt"
+                || line == "j" || line == "get_rit"
+                || line == "z" || line == "get_xit"
+            ) {
+                response = "0\n";
+            }
+            else if (
+                line == "T 0" || line == "set_ptt 0"
+            ) {
+                // RX-only: no hardware action.
+                response = status(RIG_OK);
+            }
+            else if (
+                line == "_" || line == "get_info"
+            ) {
+                response = "SDRangel RX\n";
+            }
+            else {
+                response = status(RIG_ENIMPL);
+            }
+        }
+        else if (line == "set_powerstat 0")
+        {
+            setPowerOff(rc);
+            response = status(rc);
+        }
+        else if (line == "set_powerstat 1")
+        {
+            setPowerOn(rc);
+            response = status(rc);
+        }
+        else {
+            response = status(RIG_ENIMPL);
+        }
+
+        if (!socket || m_clientConnection != socket.data()) {
+            break;
+        }
+
+        socket->write(response);
+
+        if (closeSession)
+        {
+            socket->disconnectFromHost();
+            break;
+        }
+    }
 }
 
 bool RigCtlServerWorker::setFrequency(double targetFrequency, rig_errcode_e& rigCtlRC)
@@ -355,12 +737,19 @@ bool RigCtlServerWorker::setFrequency(double targetFrequency, rig_errcode_e& rig
         return false;
     }
 
-    QJsonObject *jsonObj = deviceSettingsResponse.asJsonObject();
+    std::unique_ptr<QJsonObject> jsonObj(deviceSettingsResponse.asJsonObject());
     double freq;
 
     if (WebAPIUtils::getSubObjectDouble(*jsonObj, "centerFrequency", freq))
     {
         bool outOfRange = std::abs(freq - targetFrequency) > m_settings.m_maxFrequencyOffset;
+
+        if (outOfRange && m_hamlibRxSession)
+        {
+            rigCtlRC = RIG_ERJCTED;
+            return false;
+        }
+
 
         if (outOfRange)
         {
@@ -412,7 +801,7 @@ bool RigCtlServerWorker::setFrequency(double targetFrequency, rig_errcode_e& rig
             return false;
         }
 
-        jsonObj = channelSettingsResponse.asJsonObject();
+        jsonObj.reset(channelSettingsResponse.asJsonObject());
 
         if (WebAPIUtils::setSubObjectDouble(*jsonObj, "inputFrequencyOffset", targetOffset))
         {
@@ -481,7 +870,7 @@ bool RigCtlServerWorker::getFrequency(double& frequency, rig_errcode_e& rigCtlRC
         return false;
     }
 
-    QJsonObject *jsonObj = deviceSettingsResponse.asJsonObject();
+    std::unique_ptr<QJsonObject> jsonObj(deviceSettingsResponse.asJsonObject());
     double deviceFreq;
 
     if (WebAPIUtils::getSubObjectDouble(*jsonObj, "centerFrequency", deviceFreq))
@@ -503,7 +892,7 @@ bool RigCtlServerWorker::getFrequency(double& frequency, rig_errcode_e& rigCtlRC
             return false;
         }
 
-        QJsonObject *jsonObj2 = channelSettingsResponse.asJsonObject();
+        std::unique_ptr<QJsonObject> jsonObj2(channelSettingsResponse.asJsonObject());
         double channelOffset;
 
         if (WebAPIUtils::getSubObjectDouble(*jsonObj2, "inputFrequencyOffset", channelOffset))
@@ -552,7 +941,9 @@ bool RigCtlServerWorker::changeModem(const char *newMode, const char *newModemId
         return false;
     }
 
-    if (!WebAPIUtils::getObjectInt(*deviceSetResponse.asJsonObject(), "channelcount", nbChannels))
+    std::unique_ptr<QJsonObject> deviceSetJson(deviceSetResponse.asJsonObject());
+
+    if (!WebAPIUtils::getObjectInt(*deviceSetJson, "channelcount", nbChannels))
     {
         qWarning("RigCtlServerWorker::changeModem: no channelcount key in device set information");
         rigCtlRC = RIG_ENIMPL;
@@ -561,14 +952,15 @@ bool RigCtlServerWorker::changeModem(const char *newMode, const char *newModemId
 
     QList<QJsonObject> channelObjects;
 
-    if (!WebAPIUtils::getObjectObjects(*deviceSetResponse.asJsonObject(), "channels", channelObjects))
+    if (!WebAPIUtils::getObjectObjects(*deviceSetJson, "channels", channelObjects))
     {
         qWarning("RigCtlServerWorker::changeModem: no channels key in device set information");
         rigCtlRC = RIG_ENIMPL;
         return false;
     }
 
-    if (m_settings.m_channelIndex < channelObjects.size())
+    if (m_settings.m_channelIndex >= 0
+        && m_settings.m_channelIndex < channelObjects.size())
     {
         const QJsonObject& channelInfo = channelObjects.at(m_settings.m_channelIndex);
 
@@ -584,6 +976,137 @@ bool RigCtlServerWorker::changeModem(const char *newMode, const char *newModemId
         qWarning("RigCtlServerWorker::changeModem: channel not found in device set channels information");
         rigCtlRC = RIG_ENIMPL;
         return false;
+    }
+
+
+    // Keep an existing modem when its type already matches.
+    // Recreating it would discard audio routing and other settings.
+    {
+        SWGSDRangel::SWGChannelSettings currentSettings;
+        SWGSDRangel::SWGErrorResponse currentError;
+
+        httpRC = m_webAPIAdapterInterface->devicesetChannelSettingsGet(
+            m_settings.m_deviceIndex,
+            m_settings.m_channelIndex,
+            currentSettings,
+            currentError
+        );
+
+        if (httpRC/100 != 2)
+        {
+            rigCtlRC = RIG_EINVAL;
+            return false;
+        }
+
+        std::unique_ptr<QJsonObject> currentJson(currentSettings.asJsonObject());
+        QString currentType;
+
+        if (!WebAPIUtils::getObjectString(
+                *currentJson, "channelType", currentType))
+        {
+            rigCtlRC = RIG_ENIMPL;
+            return false;
+        }
+
+        if (currentType == QString(newModemId))
+        {
+            QStringList keys;
+            double currentBw = 0.0;
+
+            if (currentType == "SSBDemod")
+            {
+                double currentLow = 0.0;
+
+                if (!WebAPIUtils::getSubObjectDouble(
+                        *currentJson, "rfBandwidth", currentBw)
+                    || !WebAPIUtils::getSubObjectDouble(
+                        *currentJson, "lowCutoff", currentLow))
+                {
+                    rigCtlRC = RIG_ENIMPL;
+                    return false;
+                }
+
+                const bool lsbMode = !strncmp(newMode, "LSB", 3);
+
+                const double width = newModemBw > 0
+                    ? newModemBw
+                    : std::abs(currentBw);
+
+                const double low = std::abs(currentLow);
+
+                if (width <= low)
+                {
+                    rigCtlRC = RIG_EINVAL;
+                    return false;
+                }
+
+                WebAPIUtils::setSubObjectDouble(
+                    *currentJson, "rfBandwidth",
+                    lsbMode ? -width : width);
+
+                WebAPIUtils::setSubObjectDouble(
+                    *currentJson, "lowCutoff",
+                    lsbMode ? -low : low);
+
+                keys.append("rfBandwidth");
+                keys.append("lowCutoff");
+
+                // USB/LSB requests explicitly select single sideband.
+                if (WebAPIUtils::setSubObjectDouble(
+                        *currentJson, "dsb", 0))
+                {
+                    keys.append("dsb");
+                }
+            }
+            else if (newModemBw > 0)
+            {
+                if (!WebAPIUtils::setSubObjectDouble(
+                        *currentJson,
+                        "rfBandwidth",
+                        newModemBw))
+                {
+                    rigCtlRC = RIG_ENIMPL;
+                    return false;
+                }
+
+                keys.append("rfBandwidth");
+            }
+
+            if (keys.isEmpty())
+            {
+                rigCtlRC = RIG_OK;
+                return true;
+            }
+
+            SWGSDRangel::SWGChannelSettings update;
+            update.init();
+            update.fromJsonObject(*currentJson);
+            currentJson.reset();
+
+            httpRC = m_webAPIAdapterInterface
+                ->devicesetChannelSettingsPutPatch(
+                    m_settings.m_deviceIndex,
+                    m_settings.m_channelIndex,
+                    false,
+                    keys,
+                    update,
+                    currentError
+                );
+
+            if (httpRC/100 != 2)
+            {
+                rigCtlRC = RIG_EINVAL;
+                return false;
+            }
+
+            qDebug() << "RigCtlServerWorker::changeModem:"
+                     << "existing modem preserved"
+                     << currentType;
+
+            rigCtlRC = RIG_OK;
+            return true;
+        }
+
     }
 
     // delete current modem
@@ -703,7 +1226,7 @@ bool RigCtlServerWorker::getMode(const char **mode, double& passband, rig_errcod
         return false;
     }
 
-    QJsonObject *jsonObj = channelSettingsResponse.asJsonObject();
+    std::unique_ptr<QJsonObject> jsonObj(channelSettingsResponse.asJsonObject());
     QString channelType;
     int i;
 
@@ -822,7 +1345,7 @@ bool RigCtlServerWorker::getPower(bool& power, rig_errcode_e& rigCtlRC)
         return false;
     }
 
-    QJsonObject *jsonObj = response.asJsonObject();
+    std::unique_ptr<QJsonObject> jsonObj(response.asJsonObject());
     QString state;
 
     if (WebAPIUtils::getObjectString(*jsonObj, "state", state))
@@ -843,5 +1366,6 @@ bool RigCtlServerWorker::getPower(bool& power, rig_errcode_e& rigCtlRC)
         return false;
     }
 
+    rigCtlRC = RIG_OK;
     return true;
 }

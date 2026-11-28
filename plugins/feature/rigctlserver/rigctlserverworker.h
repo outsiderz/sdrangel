@@ -116,6 +116,8 @@ private:
 
     QTcpServer *m_tcpServer;
     QTcpSocket *m_clientConnection;
+    bool m_processingCommands = false;
+    bool m_hamlibRxSession = false;
 
     WebAPIAdapterInterface *m_webAPIAdapterInterface;
 	MessageQueue m_inputMessageQueue;  //!< Queue for asynchronous inbound communication

@@ -21,6 +21,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QBuffer>
+#include <QMetaObject>
+#include <QThread>
 
 #include "SWGFeatureSettings.h"
 #include "SWGFeatureReport.h"
@@ -45,7 +47,18 @@ RigCtlServer::RigCtlServer(WebAPIAdapterInterface *webAPIAdapterInterface) :
     setObjectName(m_featureId);
     m_thread.setObjectName("RigCtlServerBB");
     m_worker = new RigCtlServerWorker(webAPIAdapterInterface);
-    m_worker->moveToThread(&m_thread);
+    // Return the worker to its owner after the event loop stops.
+    QThread *ownerThread = thread();
+
+    QObject::connect(
+        &m_thread,
+        &QThread::finished,
+        m_worker,
+        [this, ownerThread]() {
+            m_worker->moveToThread(ownerThread);
+        },
+        Qt::DirectConnection
+    );
     setState(StIdle);
     m_errorMessage = "RigCtlServer error";
     m_networkManager = new QNetworkAccessManager();
@@ -66,7 +79,7 @@ RigCtlServer::~RigCtlServer()
         &RigCtlServer::networkManagerFinished
     );
     delete m_networkManager;
-    if (m_worker->isRunning()) {
+    if (m_thread.isRunning()) {
         stop();
     }
 
@@ -75,26 +88,74 @@ RigCtlServer::~RigCtlServer()
 
 void RigCtlServer::start()
 {
-	qDebug("RigCtlServer::start");
+    qDebug("RigCtlServer::start");
 
-    m_worker->reset();
-    m_worker->setMessageQueueToFeature(getInputMessageQueue());
-    bool ok = m_worker->startWork();
-    setState(ok ? StRunning : StError);
+    if (m_thread.isRunning()) {
+        return;
+    }
+
+    m_worker->moveToThread(&m_thread);
     m_thread.start();
 
-    RigCtlServerWorker::MsgConfigureRigCtlServerWorker *msg = RigCtlServerWorker::MsgConfigureRigCtlServerWorker::create(
-        m_settings, QList<QString>(), true);
+    bool ok = false;
+    MessageQueue *featureQueue = getInputMessageQueue();
+
+    const bool invoked = QMetaObject::invokeMethod(
+        m_worker,
+        [this, &ok, featureQueue]() {
+            m_worker->reset();
+            m_worker->setMessageQueueToFeature(featureQueue);
+            ok = m_worker->startWork();
+        },
+        Qt::BlockingQueuedConnection
+    );
+
+    if (!invoked || !ok)
+    {
+        m_thread.quit();
+        m_thread.wait();
+        setState(StError);
+        return;
+    }
+
+    RigCtlServerWorker::MsgConfigureRigCtlServerWorker *msg =
+        RigCtlServerWorker::MsgConfigureRigCtlServerWorker::create(
+            m_settings, QList<QString>(), true);
+
     m_worker->getInputMessageQueue()->push(msg);
+
+    setState(StRunning);
 }
 
 void RigCtlServer::stop()
 {
     qDebug("RigCtlServer::stop");
-	m_worker->stopWork();
+
+    if (!m_thread.isRunning()) {
+        setState(StIdle);
+        return;
+    }
+
+    // TCP objects must be destroyed in their owning thread.
+    const bool invoked = QMetaObject::invokeMethod(
+        m_worker,
+        [this]() {
+            m_worker->stopWork();
+        },
+        Qt::BlockingQueuedConnection
+    );
+
+    if (!invoked)
+    {
+        qCritical("RigCtlServer::stop: worker invocation failed");
+        setState(StError);
+        return;
+    }
+
+    m_thread.quit();
+    m_thread.wait();
+
     setState(StIdle);
-	m_thread.quit();
-	m_thread.wait();
 }
 
 bool RigCtlServer::handleMessage(const Message& cmd)
