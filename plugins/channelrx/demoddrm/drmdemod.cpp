@@ -346,6 +346,14 @@ int DRMDemod::webapiSettingsPutPatch(
         ));
     }
 
+    // PATCH requests may omit optional pointer fields.
+    // Format the response using a fully initialized object.
+    auto *formatted = new SWGSDRangel::SWGDRMDemodSettings();
+    formatted->init();
+
+    delete response.getDrmDemodSettings();
+    response.setDrmDemodSettings(formatted);
+
     webapiFormatChannelSettings(response, settings);
     return 200;
 }
