@@ -5,6 +5,7 @@ on:
     paths:
       - 'ft8/**'
       - 'tests/fork/ft_decoder_test.cpp'
+      - 'tests/fork/ft_audio_test.cpp'
       - 'sdrbase/util/timeutil*'
       - 'exports/export.h'
       - '.github/workflows/fork-ft-decoder.yml'
@@ -64,7 +65,12 @@ jobs:
           target_link_libraries(decoder PUBLIC ${QT_PACKAGE}::Core PkgConfig::FFTW)
           add_executable(ft-decoder-test "${REPO}/tests/fork/ft_decoder_test.cpp")
           target_link_libraries(ft-decoder-test PRIVATE decoder)
+          add_executable(ft-audio-test "${REPO}/tests/fork/ft_audio_test.cpp")
+          target_link_libraries(ft-audio-test PRIVATE decoder)
           enable_testing()
+          add_test(NAME ft4-audio COMMAND ft-audio-test FT4)
+          add_test(NAME ft8-audio COMMAND ft-audio-test FT8)
+          set_tests_properties(ft4-audio ft8-audio PROPERTIES TIMEOUT 30)
           add_test(NAME ft-decoder COMMAND ft-decoder-test)
           set_tests_properties(ft-decoder PROPERTIES TIMEOUT 60)
           EOF
