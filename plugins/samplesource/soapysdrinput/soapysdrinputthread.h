@@ -38,9 +38,11 @@ class SoapySDRInputThread : public QThread {
     Q_OBJECT
 
 public:
-    SoapySDRInputThread(SoapySDR::Device* dev, unsigned int nbRxChannels, QObject* parent = 0);
+    SoapySDRInputThread(SoapySDR::Device* dev, unsigned int nbRxChannels,
+        const SoapySDR::Kwargs& streamArgs, QObject* parent = 0);
     ~SoapySDRInputThread();
 
+    const SoapySDR::Kwargs& getStreamArgs() const { return m_streamArgs; }
     void startWork();
     void stopWork();
     bool isRunning() const { return m_running; }
@@ -93,6 +95,7 @@ private:
     QWaitCondition m_startWaiter;
     bool m_running;
     SoapySDR::Device* m_dev;
+    const SoapySDR::Kwargs m_streamArgs;
 
     Channel *m_channels; //!< Array of channels dynamically allocated for the given number of Rx channels
     unsigned int m_sampleRate;

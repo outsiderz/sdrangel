@@ -18,6 +18,8 @@
 // along with this program. If not, see <http://www.gnu.org/licenses/>.          //
 ///////////////////////////////////////////////////////////////////////////////////
 
+#include <limits>
+#include <cmath>
 #include <QDebug>
 #include <QMutexLocker>
 #include <QNetworkReply>
@@ -51,6 +53,8 @@ SoapySDRInput::SoapySDRInput(DeviceAPI *deviceAPI) :
 {
     m_sampleFifo.setLabel(m_deviceDescription);
     m_openSuccess = openDevice();
+    initAntennaSettings(m_settings);
+    initRateBandwidthSettings(m_settings);
     initGainSettings(m_settings);
     initTunableElementsSettings(m_settings);
     initStreamArgSettings(m_settings);
@@ -305,6 +309,92 @@ const SoapySDR::ArgInfoList& SoapySDRInput::getDeviceArgInfoList()
     return  m_deviceShared.m_deviceParams->getDeviceArgs();
 }
 
+void SoapySDRInput::initAntennaSettings(SoapySDRInputSettings& settings)
+{
+    if (!m_openSuccess || !m_deviceShared.m_device) {
+        return;
+    }
+
+    const auto& antennas = getAntennas();
+
+    if (antennas.empty()) {
+        return;
+    }
+
+    std::string antenna = antennas.front();
+
+    try
+    {
+        const auto current = m_deviceShared.m_device->getAntenna(
+            SOAPY_SDR_RX, m_deviceShared.m_channel);
+
+        if (std::find(antennas.begin(), antennas.end(), current) != antennas.end()) {
+            antenna = current;
+        }
+    }
+    catch (const std::exception& ex)
+    {
+        qWarning("SoapySDRInput::initAntennaSettings: %s", ex.what());
+    }
+
+    settings.m_antenna = QString::fromStdString(antenna);
+
+    qInfo("SoapySDRInput::initAntennaSettings: antenna=%s",
+        antenna.c_str());
+}
+
+void SoapySDRInput::initRateBandwidthSettings(SoapySDRInputSettings& settings)
+{
+    if (!m_openSuccess || !m_deviceShared.m_device) {
+        return;
+    }
+
+    auto* dev = m_deviceShared.m_device;
+    const auto channel = m_deviceShared.m_channel;
+
+    try
+    {
+        const double rate = std::round(dev->getSampleRate(SOAPY_SDR_RX, channel));
+        using RateType = decltype(settings.m_devSampleRate);
+
+        if (std::isfinite(rate) && rate >= 1.0 &&
+            rate <= std::numeric_limits<RateType>::max())
+        {
+            settings.m_devSampleRate = static_cast<RateType>(rate);
+            qInfo("SoapySDRInput::initRateBandwidthSettings: sampleRate=%.0f", rate);
+        }
+        else
+        {
+            qWarning("SoapySDRInput::initRateBandwidthSettings: invalid sample rate; keeping existing setting");
+        }
+    }
+    catch (const std::exception& ex)
+    {
+        qWarning("SoapySDRInput::initRateBandwidthSettings: getSampleRate: %s", ex.what());
+    }
+
+    try
+    {
+        const double bandwidth = std::round(dev->getBandwidth(SOAPY_SDR_RX, channel));
+        using BandwidthType = decltype(settings.m_bandwidth);
+
+        if (std::isfinite(bandwidth) && bandwidth >= 1.0 &&
+            bandwidth <= std::numeric_limits<BandwidthType>::max())
+        {
+            settings.m_bandwidth = static_cast<BandwidthType>(bandwidth);
+            qInfo("SoapySDRInput::initRateBandwidthSettings: bandwidth=%.0f", bandwidth);
+        }
+        else
+        {
+            qWarning("SoapySDRInput::initRateBandwidthSettings: no positive bandwidth reported; keeping existing setting");
+        }
+    }
+    catch (const std::exception& ex)
+    {
+        qWarning("SoapySDRInput::initRateBandwidthSettings: getBandwidth: %s", ex.what());
+    }
+}
+
 void SoapySDRInput::initGainSettings(SoapySDRInputSettings& settings)
 {
     const DeviceSoapySDRParams::ChannelSettings* channelSettings = m_deviceShared.m_deviceParams->getRxChannelSettings(m_deviceShared.m_channel);
@@ -359,19 +449,88 @@ void SoapySDRInput::initStreamArgSettings(SoapySDRInputSettings& settings)
 
 void SoapySDRInput::initDeviceArgSettings(SoapySDRInputSettings& settings)
 {
+    if (!m_openSuccess || !m_deviceShared.m_device || !m_deviceShared.m_deviceParams) {
+        return;
+    }
+
     settings.m_deviceArgSettings.clear();
+
+    // Accept both the canonical SoapySDR boolean strings and numeric forms.
+    const auto parseValue = [](SoapySDR::ArgInfo::Type type,
+                              const std::string& raw, QVariant& result) -> bool
+    {
+        const QString text = QString::fromStdString(raw);
+        bool ok = false;
+
+        switch (type)
+        {
+        case SoapySDR::ArgInfo::BOOL:
+        {
+            const QString normalized = text.trimmed().toLower();
+            if (normalized == "true" || normalized == "1") {
+                result = QVariant(true);
+            } else if (normalized == "false" || normalized == "0") {
+                result = QVariant(false);
+            } else {
+                return false;
+            }
+            return true;
+        }
+        case SoapySDR::ArgInfo::INT:
+        {
+            const int value = text.toInt(&ok);
+            if (ok) {
+                result = QVariant(value);
+            }
+            return ok;
+        }
+        case SoapySDR::ArgInfo::FLOAT:
+        {
+            const double value = text.toDouble(&ok);
+            if (ok && std::isfinite(value)) {
+                result = QVariant(value);
+                return true;
+            }
+            return false;
+        }
+        case SoapySDR::ArgInfo::STRING:
+            result = QVariant(text);
+            return true;
+        default:
+            return false;
+        }
+    };
 
     for (const auto &it : m_deviceShared.m_deviceParams->getDeviceArgs())
     {
-        if (it.type == SoapySDR::ArgInfo::BOOL) {
-            settings.m_deviceArgSettings[QString(it.key.c_str())] = QVariant(it.value == "true");
-        } else if (it.type == SoapySDR::ArgInfo::INT) {
-            settings.m_deviceArgSettings[QString(it.key.c_str())] = QVariant(atoi(it.value.c_str()));
-        } else if (it.type == SoapySDR::ArgInfo::FLOAT) {
-            settings.m_deviceArgSettings[QString(it.key.c_str())] = QVariant(atof(it.value.c_str()));
-        } else if (it.type == SoapySDR::ArgInfo::STRING) {
-            settings.m_deviceArgSettings[QString(it.key.c_str())] = QVariant(it.value.c_str());
+        QVariant value;
+        bool fromDevice = false;
+
+        try
+        {
+            const auto raw = m_deviceShared.m_device->readSetting(it.key);
+
+            // Some drivers return an empty string for an unsupported getter.
+            // Prefer a nonempty advertised default in this ambiguous case.
+            if (!raw.empty() || it.value.empty()) {
+                fromDevice = parseValue(it.type, raw, value);
+            }
         }
+        catch (const std::exception&)
+        {
+            // Settings can be write-only. Fall back to the advertised default.
+        }
+
+        if (!fromDevice && !parseValue(it.type, it.value, value))
+        {
+            qWarning("SoapySDRInput::initDeviceArgSettings: key=%s has no valid initial value",
+                it.key.c_str());
+            continue;
+        }
+
+        settings.m_deviceArgSettings[QString::fromStdString(it.key)] = value;
+        qInfo("SoapySDRInput::initDeviceArgSettings: key=%s source=%s",
+            it.key.c_str(), fromDevice ? "readSetting" : "default");
     }
 }
 
@@ -529,9 +688,10 @@ bool SoapySDRInput::start()
                 fcPoss[i] = soapySDRInputThread->getFcPos(i);
             }
 
+            const auto streamArgs = soapySDRInputThread->getStreamArgs();
             soapySDRInputThread->stopWork();
             delete soapySDRInputThread;
-            soapySDRInputThread = new SoapySDRInputThread(m_deviceShared.m_device, requestedChannel+1);
+            soapySDRInputThread = new SoapySDRInputThread(m_deviceShared.m_device, requestedChannel+1, streamArgs);
             m_thread = soapySDRInputThread; // take ownership
 
             for (int i = 0; i < nbOriginalChannels; i++) // restore original FIFO references
@@ -563,7 +723,13 @@ bool SoapySDRInput::start()
     else // first allocation
     {
         qDebug("SoapySDRInput::start: allocate thread and take ownership");
-        soapySDRInputThread = new SoapySDRInputThread(m_deviceShared.m_device, requestedChannel+1);
+        SoapySDR::Kwargs streamArgs;
+        for (auto it = m_settings.m_streamArgSettings.constBegin();
+             it != m_settings.m_streamArgSettings.constEnd(); ++it)
+        {
+            streamArgs[it.key().toStdString()] = it.value().toString().toStdString();
+        }
+        soapySDRInputThread = new SoapySDRInputThread(m_deviceShared.m_device, requestedChannel+1, streamArgs);
         m_thread = soapySDRInputThread; // take ownership
         needsStart = true;
     }
@@ -643,6 +809,7 @@ void SoapySDRInput::stop()
     else if (requestedChannel == nbOriginalChannels - 1) // remove last MI channel => reduce by deleting and re-creating the thread
     {
         qDebug("SoapySDRInput::stop: MI mode. Reduce by deleting and re-creating the thread");
+        const auto streamArgs = soapySDRInputThread->getStreamArgs();
         soapySDRInputThread->stopWork();
         SampleSinkFifo **fifos = new SampleSinkFifo*[nbOriginalChannels-1];
         unsigned int *log2Decims = new unsigned int[nbOriginalChannels-1];
@@ -666,7 +833,7 @@ void SoapySDRInput::stop()
 
         if (highestActiveChannelIndex >= 0) // there is at least one channel still active
         {
-            soapySDRInputThread = new SoapySDRInputThread(m_deviceShared.m_device, highestActiveChannelIndex+1);
+            soapySDRInputThread = new SoapySDRInputThread(m_deviceShared.m_device, highestActiveChannelIndex+1, streamArgs);
             m_thread = soapySDRInputThread; // take ownership
 
             for (int i = 0; i < highestActiveChannelIndex; i++)  // restore original FIFO references
@@ -708,14 +875,35 @@ void SoapySDRInput::stop()
 
 QByteArray SoapySDRInput::serialize() const
 {
-    SimpleSerializer s(1);
-    return s.final();
+    return m_settings.serialize();
 }
 
 bool SoapySDRInput::deserialize(const QByteArray& data)
 {
-    (void) data;
-    return false;
+    SimpleSerializer legacy(1);
+
+    if (data == legacy.final()) {
+        return false;
+    }
+
+    SoapySDRInputSettings settings = m_settings;
+
+    if (!settings.deserialize(data)) {
+        return false;
+    }
+
+    m_settings = settings;
+
+    m_inputMessageQueue.push(
+        MsgConfigureSoapySDRInput::create(m_settings, true));
+
+    if (m_guiMessageQueue)
+    {
+        m_guiMessageQueue->push(
+            MsgConfigureSoapySDRInput::create(m_settings, true));
+    }
+
+    return true;
 }
 
 const QString& SoapySDRInput::getDeviceDescription() const
@@ -919,6 +1107,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
     bool globalGainChanged = false;
     bool individualGainsChanged = false;
     bool deviceArgsChanged = false;
+    bool gainReadbackRequired = false;
     QList<QString> reverseAPIKeys;
 
     SoapySDR::Device *dev = m_deviceShared.m_device;
@@ -952,6 +1141,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
             try
             {
                 dev->setSampleRate(SOAPY_SDR_RX, requestedChannel, settings.m_devSampleRate);
+                gainReadbackRequired = true;
                 qDebug() << "SoapySDRInput::applySettings: setSampleRate OK: " << settings.m_devSampleRate;
 
                 if (inputThread)
@@ -1044,6 +1234,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
 
         if (dev) {
             setDeviceCenterFrequency(dev, requestedChannel, deviceCenterFrequency, settings.m_LOppmTenths);
+            gainReadbackRequired = true;
         }
     }
 
@@ -1056,6 +1247,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
             try
             {
                 dev->setAntenna(SOAPY_SDR_RX, requestedChannel, settings.m_antenna.toStdString());
+                gainReadbackRequired = true;
                 qDebug("SoapySDRInput::applySettings: set antenna to %s", settings.m_antenna.toStdString().c_str());
             }
             catch (const std::exception &ex)
@@ -1076,6 +1268,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
             try
             {
                 dev->setBandwidth(SOAPY_SDR_RX, requestedChannel, settings.m_bandwidth);
+                gainReadbackRequired = true;
                 qDebug("SoapySDRInput::applySettings: bandwidth set to %u", settings.m_bandwidth);
             }
             catch (const std::exception &ex)
@@ -1097,6 +1290,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
                 try
                 {
                     dev->setFrequency(SOAPY_SDR_RX, requestedChannel, oname.toStdString(), *nvalue);
+                    gainReadbackRequired = true;
                     qDebug("SoapySDRInput::applySettings: tunable element %s frequency set to %lf",
                             oname.toStdString().c_str(), *nvalue);
                 }
@@ -1166,6 +1360,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
             try
             {
                 dev->setGainMode(SOAPY_SDR_RX, requestedChannel, settings.m_autoGain);
+                gainReadbackRequired = true;
                 qDebug("SoapySDRInput::applySettings: %s AGC", settings.m_autoGain ? "set" : "unset");
             }
             catch (const std::exception &ex)
@@ -1229,30 +1424,8 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
         }
     }
 
-    for (const auto &oname : m_settings.m_streamArgSettings.keys())
-    {
-        auto nvalue = settings.m_streamArgSettings.find(oname);
-
-        if (nvalue != settings.m_streamArgSettings.end() && ((m_settings.m_streamArgSettings[oname] != *nvalue) || force))
-        {
-            if (dev)
-            {
-                try
-                {
-                    dev->writeSetting(SOAPY_SDR_RX, requestedChannel, oname.toStdString(), nvalue->toString().toStdString());
-                    qDebug("SoapySDRInput::applySettings: stream argument %s set to %s",
-                            oname.toStdString().c_str(), nvalue->toString().toStdString().c_str());
-                }
-                catch (const std::exception &ex)
-                {
-                    qCritical("SoapySDRInput::applySettings: cannot set stream argument %s to %s: %s",
-                            oname.toStdString().c_str(), nvalue->toString().toStdString().c_str(), ex.what());
-                }
-            }
-
-            m_settings.m_streamArgSettings[oname] = *nvalue;
-        }
-    }
+    // Stream arguments are consumed by setupStream. Settings changes
+    // take effect after all RX channels have been stopped and restarted.
 
     for (const auto &oname : m_settings.m_deviceArgSettings.keys())
     {
@@ -1265,6 +1438,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
                 try
                 {
                     dev->writeSetting(oname.toStdString(), nvalue->toString().toStdString());
+                    gainReadbackRequired = true;
                     qDebug("SoapySDRInput::applySettings: device argument %s set to %s",
                             oname.toStdString().c_str(), nvalue->toString().toStdString().c_str());
                 }
@@ -1353,7 +1527,8 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
 
     m_settings = settings;
 
-    if (globalGainChanged || individualGainsChanged)
+    // Retuning can change actual gain stages even without a gain request.
+    if (globalGainChanged || individualGainsChanged || gainReadbackRequired)
     {
         if (dev) {
             updateGains(dev, requestedChannel, m_settings);
@@ -1361,7 +1536,7 @@ bool SoapySDRInput::applySettings(const SoapySDRInputSettings& settings, bool fo
 
         if (getMessageQueueToGUI())
         {
-            MsgReportGainChange *report = MsgReportGainChange::create(m_settings, globalGainChanged, individualGainsChanged);
+            MsgReportGainChange *report = MsgReportGainChange::create(m_settings, true, true);
             getMessageQueueToGUI()->push(report);
         }
     }

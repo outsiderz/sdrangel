@@ -41,6 +41,8 @@
 #include "ui_soapysdrinputgui.h"
 #include "soapysdrinputgui.h"
 
+#include <cmath>
+
 SoapySDRInputGui::SoapySDRInputGui(DeviceUISet *deviceUISet, QWidget* parent) :
     DeviceGUI(parent),
     ui(new Ui::SoapySDRInputGui),
@@ -82,6 +84,8 @@ SoapySDRInputGui::SoapySDRInputGui(DeviceUISet *deviceUISet, QWidget* parent) :
     createIndividualGainsControl(m_sampleSource->getIndividualGainsRanges());
     createArgumentsControl(m_sampleSource->getDeviceArgInfoList(), true);
     createArgumentsControl(m_sampleSource->getStreamArgInfoList(), false);
+    m_sampleSource->initAntennaSettings(m_settings);
+    m_sampleSource->initRateBandwidthSettings(m_settings);
     m_sampleSource->initGainSettings(m_settings);
     m_sampleSource->initTunableElementsSettings(m_settings);
     m_sampleSource->initStreamArgSettings(m_settings);
@@ -264,10 +268,44 @@ void SoapySDRInputGui::createIndividualGainsControl(const std::vector<DeviceSoap
 
     for (; it != individualGainsList.end(); ++it)
     {
-        IntervalSliderGUI *gainGUI = new IntervalSliderGUI(this);
-        gainGUI->setInterval(it->m_range.minimum(), it->m_range.maximum());
-        gainGUI->setLabel(QString("%1 gain").arg(it->m_name.c_str()));
-        gainGUI->setUnits(QString(""));
+        const double minimum = it->m_range.minimum();
+        const double maximum = it->m_range.maximum();
+        const double step = it->m_range.step();
+        const double steps = step > 0.0 ? (maximum - minimum) / step : 0.0;
+        const QString label = QString("%1 gain").arg(it->m_name.c_str());
+        ItemSettingGUI *gainGUI = nullptr;
+
+        // Integer ranges can have band-dependent readback values outside
+        // the advertised step grid. Keep a slider for these ranges so
+        // actual gain is visible; retain bounded fractional lists.
+        if (std::isfinite(minimum) && std::isfinite(maximum)
+            && std::isfinite(step) && step > 0.0
+            && std::isfinite(steps) && steps >= 0.0 && steps <= 255.0
+            && std::abs(steps - std::round(steps)) < 1e-6
+            && (step != std::round(step) || minimum != std::round(minimum)
+                || maximum != std::round(maximum)))
+        {
+            auto *discrete = new DiscreteRangeGUI(this);
+            const int count = static_cast<int>(std::round(steps));
+
+            for (int i = 0; i <= count; ++i)
+            {
+                const double value = i == count ? maximum : minimum + i * step;
+                discrete->addItem(QString::number(value, 'g', 12), value);
+            }
+
+            discrete->setLabel(label);
+            discrete->setUnits(QString("dB"));
+            gainGUI = discrete;
+        }
+        else
+        {
+            auto *slider = new IntervalSliderGUI(this);
+            slider->setInterval(minimum, maximum);
+            slider->setLabel(label);
+            slider->setUnits(QString("dB"));
+            gainGUI = slider;
+        }
         DynamicItemSettingGUI *gui = new DynamicItemSettingGUI(gainGUI, QString(it->m_name.c_str()));
         layout->addWidget(gainGUI);
         m_individualGainsGUIs.push_back(gui);
@@ -476,10 +514,9 @@ bool SoapySDRInputGui::handleMessage(const Message& message)
         const SoapySDRInput::MsgReportGainChange& report = (SoapySDRInput::MsgReportGainChange&) message;
         const SoapySDRInputSettings& gainSettings = report.getSettings();
 
-        if (report.getGlobalGain()) {
+        if (report.getGlobalGain() || report.getIndividualGains())
+        {
             m_settings.m_globalGain = gainSettings.m_globalGain;
-        }
-        if (report.getIndividualGains()) {
             m_settings.m_individualGains = gainSettings.m_individualGains;
         }
 
@@ -569,6 +606,10 @@ void SoapySDRInputGui::tunableElementChanged(QString name, double value)
 
 void SoapySDRInputGui::globalGainChanged(double gain)
 {
+    if (!m_doApplySettings) {
+        return;
+    }
+
     m_settings.m_globalGain = round(gain);
     sendSettings();
 }
@@ -581,6 +622,10 @@ void SoapySDRInputGui::autoGainChanged(bool set)
 
 void SoapySDRInputGui::individualGainChanged(QString name, double value)
 {
+    if (!m_doApplySettings) {
+        return;
+    }
+
     m_settings.m_individualGains[name] = value;
     sendSettings();
 }
@@ -736,7 +781,6 @@ void SoapySDRInputGui::displaySettings()
     if (m_gainSliderGUI)
     {
         m_gainSliderGUI->setValue(m_settings.m_globalGain);
-        m_settings.m_globalGain = m_gainSliderGUI->getCurrentValue();
     }
     if (m_autoGain) {
         m_autoGain->setChecked(m_settings.m_autoGain);
@@ -781,7 +825,6 @@ void SoapySDRInputGui::displayIndividualGainsControlSettings()
         if (elIt != m_settings.m_individualGains.end())
         {
             it->setValue(*elIt);
-            *elIt = it->getValue();
         }
     }
 }
@@ -841,6 +884,10 @@ void SoapySDRInputGui::displayDeviceArgsSettings()
 
 void SoapySDRInputGui::sendSettings()
 {
+    if (!m_doApplySettings) {
+        return;
+    }
+
     if (!m_updateTimer.isActive()) {
         m_updateTimer.start(100);
     }

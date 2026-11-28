@@ -153,6 +153,8 @@ public:
     const std::vector<DeviceSoapySDRParams::GainSetting>& getIndividualGainsRanges();
     const SoapySDR::ArgInfoList& getStreamArgInfoList();
     const SoapySDR::ArgInfoList& getDeviceArgInfoList();
+    void initAntennaSettings(SoapySDRInputSettings& settings);
+    void initRateBandwidthSettings(SoapySDRInputSettings& settings);
     void initGainSettings(SoapySDRInputSettings& settings);
     void initTunableElementsSettings(SoapySDRInputSettings& settings);
     void initStreamArgSettings(SoapySDRInputSettings& settings);

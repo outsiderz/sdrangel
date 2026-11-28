@@ -27,10 +27,12 @@
 
 #include "soapysdrinputthread.h"
 
-SoapySDRInputThread::SoapySDRInputThread(SoapySDR::Device* dev, unsigned int nbRxChannels, QObject* parent) :
+SoapySDRInputThread::SoapySDRInputThread(SoapySDR::Device* dev, unsigned int nbRxChannels,
+    const SoapySDR::Kwargs& streamArgs, QObject* parent) :
     QThread(parent),
     m_running(false),
     m_dev(dev),
+    m_streamArgs(streamArgs),
     m_sampleRate(0),
     m_nbChannels(nbRxChannels),
     m_decimatorType(DecimatorFloat),
@@ -116,7 +118,8 @@ void SoapySDRInputThread::run()
         }
 
         unsigned int elemSize = SoapySDR::formatToSize(format); // sample (I+Q) size in bytes
-        SoapySDR::Stream *stream = m_dev->setupStream(SOAPY_SDR_RX, format, channels);
+        qInfo("SoapySDRInputThread::run: passing %zu stream arguments to setupStream", m_streamArgs.size());
+        SoapySDR::Stream *stream = m_dev->setupStream(SOAPY_SDR_RX, format, channels, m_streamArgs);
 
         //allocate buffers for the stream read/write
         const unsigned int numElems = m_dev->getStreamMTU(stream); // number of samples (I+Q)
