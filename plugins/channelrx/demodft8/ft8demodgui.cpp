@@ -19,6 +19,7 @@
 ///////////////////////////////////////////////////////////////////////////////////
 #include <QPixmap>
 #include <QScrollBar>
+#include <QSignalBlocker>
 
 #include "plugin/pluginapi.h"
 #include "device/deviceuiset.h"
@@ -315,7 +316,23 @@ bool FT8DemodGUI::handleMessage(const Message& message)
     {
         qDebug("FT8DemodGUI::handleMessage: FT8Demod::MsgConfigureFT8Demod");
         const FT8Demod::MsgConfigureFT8Demod& cfg = (FT8Demod::MsgConfigureFT8Demod&) message;
-        m_settings = cfg.getSettings();
+        const auto& settings = cfg.getSettings();
+        const auto& presets =
+            settings.m_decoderMode == FT8DemodSettings::DecoderModeFT4
+                ? settings.m_ft4BandPresets
+                : settings.m_ft8BandPresets;
+
+        const bool bandPresetsChanged =
+            m_settings.m_decoderMode != settings.m_decoderMode ||
+            !FT8DemodSettings::areBandPresetsEqual(
+                m_settings.getBandPresets(m_settings.m_decoderMode),
+                presets);
+
+        m_settings = settings;
+
+        if (bandPresetsChanged) {
+            populateBandPresets();
+        }
         blockApplySettings(true);
         ui->spectrumGUI->updateSettings();
         m_channelMarker.updateSettings(static_cast<const ChannelMarker*>(m_settings.m_channelMarker));
@@ -327,6 +344,7 @@ bool FT8DemodGUI::handleMessage(const Message& message)
     {
         const DSPSignalNotification& notif = (const DSPSignalNotification&) message;
         m_deviceCenterFrequency = notif.getCenterFrequency();
+        m_haveDeviceCenterFrequency = true;
         m_basebandSampleRate = notif.getSampleRate();
         ui->deltaFrequency->setValueRange(false, 7, -m_basebandSampleRate/2, m_basebandSampleRate/2);
         ui->deltaFrequencyLabel->setToolTip(tr("Range %1 %L2 Hz").arg(QChar(0xB1)).arg(m_basebandSampleRate/2));
@@ -362,6 +380,7 @@ void FT8DemodGUI::channelMarkerChangedByCursor()
 {
     ui->deltaFrequency->setValue(m_channelMarker.getCenterFrequency());
     m_settings.m_inputFrequencyOffset = m_channelMarker.getCenterFrequency();
+    updateAbsoluteCenterFrequency();
     applySettings(QStringList("inputFrequencyOffset"));
 }
 
@@ -450,9 +469,15 @@ void FT8DemodGUI::on_filterMessages_toggled(bool checked)
 
 void FT8DemodGUI::on_applyBandPreset_clicked()
 {
-    int bandPresetIndex = ui->bandPreset->currentIndex();
-    int channelShift = m_settings.getBandPresets(m_settings.m_decoderMode)[bandPresetIndex].m_channelOffset; // kHz
-    int baseFrequency = m_settings.getBandPresets(m_settings.m_decoderMode)[bandPresetIndex].m_baseFrequency; // kHz
+    const int bandPresetIndex = ui->bandPreset->currentIndex();
+    const auto& presets = m_settings.getBandPresets(m_settings.m_decoderMode);
+
+    if (bandPresetIndex < 0 || bandPresetIndex >= presets.size()) {
+        return;
+    }
+
+    int channelShift = presets[bandPresetIndex].m_channelOffset; // kHz
+    int baseFrequency = presets[bandPresetIndex].m_baseFrequency; // kHz
     quint64 deviceFrequency = static_cast<quint64>(baseFrequency - channelShift) * 1000; // Hz
     m_ft8Demod->setDeviceCenterFrequency(deviceFrequency, m_settings.m_streamIndex);
 
@@ -561,15 +586,21 @@ void FT8DemodGUI::on_settings_clicked()
         if (settingsKeys.contains("ft8BandPresets"))
         {
             m_settings.m_ft8BandPresets = settings.m_ft8BandPresets;
-            populateBandPresets();
             changed = true;
         }
 
         if (settingsKeys.contains("ft4BandPresets"))
         {
             m_settings.m_ft4BandPresets = settings.m_ft4BandPresets;
-            populateBandPresets();
             changed = true;
+        }
+
+        if (settingsKeys.contains("decoderMode") ||
+            (m_settings.m_decoderMode == FT8DemodSettings::DecoderModeFT4
+                ? settingsKeys.contains("ft4BandPresets")
+                : settingsKeys.contains("ft8BandPresets")))
+        {
+            populateBandPresets();
         }
 
         if (changed) {
@@ -950,6 +981,13 @@ void FT8DemodGUI::makeUIConnections()
     QObject::connect(ui->moveToBottom, &QPushButton::clicked, this, &FT8DemodGUI::on_moveToBottom_clicked);
     QObject::connect(ui->filterMessages, &ButtonSwitch::toggled, this, &FT8DemodGUI::on_filterMessages_toggled);
     QObject::connect(ui->applyBandPreset, &QPushButton::clicked, this, &FT8DemodGUI::on_applyBandPreset_clicked);
+    QObject::connect(
+        ui->bandPreset,
+        QOverload<int>::of(&QComboBox::currentIndexChanged),
+        this,
+        [this](int index) {
+            ui->applyBandPreset->setEnabled(index >= 0);
+        });
     QObject::connect(ui->clearMessages, &QPushButton::clicked, this, &FT8DemodGUI::on_clearMessages_clicked);
     QObject::connect(ui->recordWav, &ButtonSwitch::toggled, this, &FT8DemodGUI::on_recordWav_toggled);
     QObject::connect(ui->logMessages, &ButtonSwitch::toggled, this, &FT8DemodGUI::on_logMessages_toggled);
@@ -959,6 +997,7 @@ void FT8DemodGUI::makeUIConnections()
 void FT8DemodGUI::updateAbsoluteCenterFrequency()
 {
     setStatusFrequency(m_deviceCenterFrequency + m_settings.m_inputFrequencyOffset);
+    syncBandPreset();
 }
 
 void FT8DemodGUI::messagesReceived(const QList<FT8Message>& messages)
@@ -979,14 +1018,58 @@ void FT8DemodGUI::messagesReceived(const QList<FT8Message>& messages)
 
 void FT8DemodGUI::populateBandPresets()
 {
-    ui->bandPreset->blockSignals(true);
+    const QSignalBlocker blocker(ui->bandPreset);
     ui->bandPreset->clear();
 
     for (const auto& bandPreset : m_settings.getBandPresets(m_settings.m_decoderMode)) {
         ui->bandPreset->addItem(bandPreset.m_name);
     }
 
-    ui->bandPreset->blockSignals(false);
+    syncBandPreset(true);
+}
+
+void FT8DemodGUI::syncBandPreset(bool force)
+{
+    const qint64 frequency = m_haveDeviceCenterFrequency
+        ? m_deviceCenterFrequency + m_settings.m_inputFrequencyOffset
+        : -1;
+
+    if (!force && frequency == m_lastBandPresetFrequency) {
+        return;
+    }
+
+    m_lastBandPresetFrequency = frequency;
+    int selectedIndex = -1;
+
+    const auto& presets = m_settings.getBandPresets(m_settings.m_decoderMode);
+
+    if (m_haveDeviceCenterFrequency)
+    {
+        for (int i = 0; i < presets.size(); ++i)
+        {
+            const auto& preset = presets.at(i);
+
+            if (static_cast<qint64>(preset.m_baseFrequency) * 1000 != frequency) {
+                continue;
+            }
+
+            if (selectedIndex < 0) {
+                selectedIndex = i;
+            }
+
+            // Prefer the matching channel offset for duplicate frequencies.
+            if (static_cast<qint64>(preset.m_channelOffset) * 1000 ==
+                m_settings.m_inputFrequencyOffset)
+            {
+                selectedIndex = i;
+                break;
+            }
+        }
+    }
+
+    const QSignalBlocker blocker(ui->bandPreset);
+    ui->bandPreset->setCurrentIndex(selectedIndex);
+    ui->applyBandPreset->setEnabled(ui->bandPreset->currentIndex() >= 0);
 }
 
 void FT8DemodGUI::messageViewClicked(const QModelIndex &index)

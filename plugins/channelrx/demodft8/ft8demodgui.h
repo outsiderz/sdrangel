@@ -116,6 +116,8 @@ private:
 	RollupState m_rollupState;
 	FT8DemodSettings m_settings;
     qint64 m_deviceCenterFrequency;
+    bool m_haveDeviceCenterFrequency = false;
+    qint64 m_lastBandPresetFrequency = -1;
     int m_basebandSampleRate;
 	bool m_doApplySettings;
     int m_spectrumRate;
@@ -154,6 +156,7 @@ private:
 
     void messagesReceived(const QList<FT8Message>& messages);
     void populateBandPresets();
+    void syncBandPreset(bool force = false);
     void filterMessages();
     void setupMessagesView();
 
