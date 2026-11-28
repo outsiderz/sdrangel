@@ -438,7 +438,12 @@ void FT4::go(int npasses)
     int irate = round(rate_);
     for (int xrate = 100; xrate < rate_; xrate += 100)
     {
-        if (xrate < rate_ && (params.oddrate || (irate % xrate) == 0) &&
+        // FT4 symbol timing must remain an integral number of samples.
+        // Fractional symbol lengths are truncated by blocksize(), causing
+        // coarse time/frequency acquisition to drift after resampling.
+        const bool exact_symbol = (kFT4SymbolSamples * xrate) % 12000 == 0;
+        if (xrate < rate_ && exact_symbol &&
+            (params.oddrate || (irate % xrate) == 0) &&
             ((max_hz_ - min_hz_) + 93.6 + 2 * params.go_extra) < params.nyquist * (xrate / 2))
         {
             nrate = xrate;
