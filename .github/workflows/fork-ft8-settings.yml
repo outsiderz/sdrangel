@@ -55,8 +55,7 @@ jobs:
           };
           EOF
           printf '#pragma once\n#define SDRBASE_API\n#define SWG_API\n' > "$fixture/export.h"
-          swg=swagger/sdrangel/code/qt5/client
-          plugin=plugins/channelrx/demodft8
+          printf '#pragma once\n#include <sstream>\n#include <QDataStream>\n#include <QIODevice>\n' > "$fixture/test-prelude.h"
           # The upstream swagger target compiles all client .cpp files.
           # SWGModelFactory is inline in its header and references every model.
           cat > "$fixture/CMakeLists.txt" <<'EOF'
@@ -80,7 +79,8 @@ jobs:
           target_include_directories(ft8-settings-test PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}" "${REPO}/sdrbase"
             "${REPO}/plugins/channelrx/demodft8")
-          target_compile_options(ft8-settings-test PRIVATE -include sstream -include QDataStream)
+          # Keep forced includes in one header: CMake deduplicates repeated flags.
+          target_compile_options(ft8-settings-test PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/test-prelude.h")
           target_link_libraries(ft8-settings-test PRIVATE swagger_test ${QT_PACKAGE}::Gui)
           set_target_properties(ft8-settings-test PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/..")
