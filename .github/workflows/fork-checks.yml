@@ -1,0 +1,43 @@
+name: Fork source checks
+on:
+  push:
+    branches: [develop, 'maintenance/**', 'fix/**', 'feature/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-checks:
+    if: github.repository == 'outsiderz/sdrangel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check fork diff
+        run: |
+          set -euo pipefail
+          base=af7092a632dd8d44264b04e65e9797ab263c8281
+          git merge-base --is-ancestor "$base" HEAD
+          git diff --check "$base" HEAD
+          git status --short
+      - name: Check UDP export source files
+        run: |
+          set -euo pipefail
+          if test -f plugins/channelrx/demodft8/decodeudpexporter.h; then
+            test -s plugins/channelrx/demodft8/ft8udpwebapi.h
+            test -s plugins/channelrx/demodft8/wsjtxudpserializer.h
+            python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          for name in ("fix-ft8-udp-model.py", "harden-ft8-udp-model.py"):
+              path = Path("swagger/sdrangel") / name
+              ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+          schema = Path("swagger/sdrangel/api/swagger/include/FT8Demod.yaml").read_text()
+          for field in ("Enabled", "Address", "Port", "InstanceName", "Callsign", "Locator"):
+              assert f"udpExport{field}:" in schema, field
+          PY
+          else
+            echo "UDP export not present on this branch; skipping feature-specific checks."
+          fi
