@@ -1,0 +1,72 @@
+name: Fork FT8 settings tests
+on:
+  push:
+    branches: ['maintenance/**']
+    paths:
+      - 'tests/fork/**'
+      - 'plugins/channelrx/demodft8/**'
+      - 'swagger/sdrangel/code/qt5/client/**'
+      - 'sdrbase/util/simpleserializer*'
+      - '.github/workflows/fork-ft8-settings.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  settings:
+    if: github.repository == 'outsiderz/sdrangel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - qt: Qt5
+            package: qtbase5-dev
+          - qt: Qt6
+            package: qt6-base-dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install compiler and Qt
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ pkg-config "$PACKAGE"
+      - name: Compile production settings and REST model
+        env:
+          QT: ${{ matrix.qt }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ft8-fixture"
+          fixture="$RUNNER_TEMP/ft8-fixture"
+          # Only isolate station identity and shared-library visibility.
+          cat > "$fixture/maincore.h" <<'EOF'
+          #pragma once
+          #include <QString>
+          class MainCore {
+          public:
+              static MainCore* instance() { static MainCore core; return &core; }
+              const MainCore& getSettings() const { return *this; }
+              QString getStationName() const { return QStringLiteral("N0CALL"); }
+              float getLatitude() const { return 0; }
+              float getLongitude() const { return 0; }
+          };
+          EOF
+          printf '#pragma once\n#define SDRBASE_API\n#define SWG_API\n' > "$fixture/export.h"
+          swg=swagger/sdrangel/code/qt5/client
+          plugin=plugins/channelrx/demodft8
+          g++ -std=c++17 -fPIC -no-pie -O1 -g -ffunction-sections -fdata-sections \
+            -I"$fixture" -I"$plugin" -Isdrbase -I"$swg" \
+            -include sstream -include QDataStream \
+            tests/fork/ft8_settings_test.cpp "$plugin/ft8demodsettings.cpp" \
+            sdrbase/util/simpleserializer.cpp sdrbase/util/maidenhead.cpp \
+            "$swg"/SWGFT8DemodSettings.cpp "$swg"/SWGChannelMarker.cpp \
+            "$swg"/SWGGLSpectrum.cpp "$swg"/SWGRollupState.cpp \
+            "$swg"/SWGRollupChildState.cpp "$swg"/SWGSpectrum*cpp \
+            "$swg"/SWGHelpers.cpp "$swg"/SWGModelFactory.cpp \
+            -Wl,--gc-sections $(pkg-config --cflags --libs "${QT}Core" "${QT}Gui" "${QT}Network") \
+            -o "$RUNNER_TEMP/ft8-settings-test"
+      - name: Run settings regression
+        run: '"$RUNNER_TEMP/ft8-settings-test"'
