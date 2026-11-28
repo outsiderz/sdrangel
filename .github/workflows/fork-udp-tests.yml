@@ -1,0 +1,62 @@
+name: Fork UDP export tests
+on:
+  push:
+    branches: [develop, 'maintenance/**', 'feature/**']
+    paths:
+      - 'plugins/channelrx/demodft8/**'
+      - 'tests/fork/**'
+      - '.github/workflows/fork-udp-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  udp-export:
+    if: github.repository == 'outsiderz/sdrangel'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - qt: Qt5
+            package: qtbase5-dev
+            sanitizer: 'off'
+          - qt: Qt6
+            package: qt6-base-dev
+            sanitizer: 'off'
+          - qt: Qt5
+            package: qtbase5-dev
+            sanitizer: 'on'
+    name: UDP ${{ matrix.qt }} (sanitizer ${{ matrix.sanitizer }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Qt and compiler
+        env:
+          QT_PACKAGE: ${{ matrix.package }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ pkg-config "$QT_PACKAGE"
+      - name: Compile production-header tests
+        env:
+          QT: ${{ matrix.qt }}
+          SANITIZER: ${{ matrix.sanitizer }}
+        run: |
+          set -euo pipefail
+          flags=(-O2 -g)
+          if [[ "$SANITIZER" == on ]]; then
+            flags=(-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+          fi
+          g++ -std=c++17 -fPIC -no-pie -Wall -Wextra "${flags[@]}" \
+            -Iplugins/channelrx/demodft8 \
+            tests/fork/udp_export_test.cpp \
+            $(pkg-config --cflags --libs "${QT}Core" "${QT}Network") \
+            -o "$RUNNER_TEMP/udp-export-test"
+      - name: Run UDP tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/udp-export-test"
