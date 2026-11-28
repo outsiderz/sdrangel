@@ -564,6 +564,10 @@ void FT8::go(int npasses)
 
     for (pass_ = 0; pass_ < npasses; pass_++)
     {
+        if (QThread::currentThread()->isInterruptionRequested()) {
+            return;
+        }
+
         double total_remaining = deadline_ - now();
         double remaining = total_remaining / (npasses - pass_);
 
@@ -589,6 +593,10 @@ void FT8::go(int npasses)
 
         for (int hz_frac_i = 0; hz_frac_i < params.coarse_hz_n; hz_frac_i++)
         {
+            if (QThread::currentThread()->isInterruptionRequested()) {
+                return;
+            }
+
             // shift down by hz_frac
             float hz_frac = hz_frac_i * (6.25 / params.coarse_hz_n);
             std::vector<float> samples1;
@@ -601,6 +609,10 @@ void FT8::go(int npasses)
 
             for (int off_frac_i = 0; off_frac_i < params.coarse_off_n; off_frac_i++)
             {
+                if (QThread::currentThread()->isInterruptionRequested()) {
+                    return;
+                }
+
                 int off_frac = off_frac_i * (block / params.coarse_off_n);
                 FFTEngine::ffts_t bins = fftEngine_->ffts(samples1, off_frac, block);
                 std::vector<Strength> oo = coarse(bins, si0, si1);
@@ -634,6 +646,10 @@ void FT8::go(int npasses)
 
         for (int ii = 0; ii < (int)order.size(); ii++)
         {
+            if (QThread::currentThread()->isInterruptionRequested()) {
+                return;
+            }
+
             double tt = now();
 
             if (ii > 0 &&
@@ -3702,7 +3718,6 @@ void FT8Decoder::entry(
         QObject::connect(th, &QThread::started, ft8, &FT8::start_work);
         QObject::connect(ft8, &FT8::finished, th, &QThread::quit, Qt::DirectConnection);
         QObject::connect(th, &QThread::finished, ft8, &QObject::deleteLater);
-        QObject::connect(th, &QThread::finished, th, &QThread::deleteLater);
         th->start();
     }
 }
@@ -3711,27 +3726,45 @@ void FT8Decoder::wait(double time_left)
 {
     unsigned long thread_timeout = time_left * 1000;
 
-    while (threads.size() != 0)
+    while (!threads.empty())
     {
-        bool success = threads.front()->wait(thread_timeout);
+        QThread* thread = threads.front();
 
-        if (!success)
+        if (!thread->wait(thread_timeout))
         {
-            qDebug("FT8::FT8Decoder::wait: thread timed out");
-            thread_timeout = 50; // only 50ms for the rest
+            qWarning("FT8::FT8Decoder::wait: thread timed out");
+
+            for (QThread* pending : threads) {
+                pending->requestInterruption();
+            }
+
+            thread->quit();
+            thread->wait();
+
+            thread_timeout = 50;
         }
 
         threads.erase(threads.begin());
+        delete thread;
     }
 }
 
 void FT8Decoder::forceQuit()
 {
-    while (threads.size() != 0)
+    for (QThread* thread : threads)
     {
-        threads.front()->quit();
-        threads.front()->wait();
+        thread->requestInterruption();
+        thread->quit();
+    }
+
+    while (!threads.empty())
+    {
+        QThread* thread = threads.front();
+
+        thread->wait();
+
         threads.erase(threads.begin());
+        delete thread;
     }
 }
 
