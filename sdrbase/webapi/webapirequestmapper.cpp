@@ -4541,6 +4541,18 @@ bool WebAPIRequestMapper::validateWorkspaceInfo(SWGSDRangel::SWGWorkspaceInfo& w
     return true;
 }
 
+static bool isValidDemodFilterIndex(const QJsonObject& settings)
+{
+    if (!settings.contains("filterIndex")) {
+        return true;
+    }
+
+    const QJsonValue value = settings.value("filterIndex");
+    const int index = value.toInt(-1);
+
+    return value.isDouble() && index >= 0 && index < 10;
+}
+
 bool WebAPIRequestMapper::validateConfig(
     SWGSDRangel::SWGInstanceConfigResponse& config,
     QJsonObject& jsonObject,
@@ -4585,7 +4597,9 @@ bool WebAPIRequestMapper::validateConfig(
             SWGSDRangel::SWGPreset *preset = new SWGSDRangel::SWGPreset();
             presets->append(preset);
             configKeys.m_presetKeys.append(WebAPIAdapterInterface::PresetKeys());
-            appendPresetKeys(preset, presetJson, configKeys.m_presetKeys.back());
+            if (!appendPresetKeys(preset, presetJson, configKeys.m_presetKeys.back())) {
+                return false;
+            }
         }
     }
 
@@ -4611,7 +4625,9 @@ bool WebAPIRequestMapper::validateConfig(
         SWGSDRangel::SWGPreset *preset = new SWGSDRangel::SWGPreset();
         config.setWorkingPreset(preset);
         QJsonObject presetJson = jsonObject["workingPreset"].toObject();
-        appendPresetKeys(preset, presetJson, configKeys.m_workingPresetKeys);
+        if (!appendPresetKeys(preset, presetJson, configKeys.m_workingPresetKeys)) {
+            return false;
+        }
     }
 
     if (jsonObject.contains("workingFeatureSetPreset"))
@@ -4730,6 +4746,17 @@ bool WebAPIRequestMapper::appendPresetKeys(
         for (; channelsIt != channelsJson.end(); ++channelsIt)
         {
             QJsonObject channelJson = channelsIt->toObject();
+
+            const QString settingsKey = WebAPIUtils::m_channelURIToSettingsKey.value(
+                channelJson.value("channelIdURI").toString());
+
+            if ((settingsKey == "SSBDemodSettings" || settingsKey == "FT8DemodSettings")
+                && !isValidDemodFilterIndex(
+                    channelJson.value("config").toObject().value(settingsKey).toObject()))
+            {
+                return false;
+            }
+
             SWGSDRangel::SWGChannelConfig *channelConfig = new SWGSDRangel::SWGChannelConfig();
             presetKeys.m_channelsKeys.append(WebAPIAdapterInterface::ChannelKeys());
 
@@ -5064,6 +5091,10 @@ bool WebAPIRequestMapper::getChannelSettings(
         }
         else if (channelSettingsKey == "FT8DemodSettings")
         {
+            if (!isValidDemodFilterIndex(settingsJsonObject)) {
+                return false;
+            }
+
             channelSettings->setFt8DemodSettings(new SWGSDRangel::SWGFT8DemodSettings());
             channelSettings->getFt8DemodSettings()->init();
             channelSettings->getFt8DemodSettings()->fromJsonObject(settingsJsonObject);
@@ -5262,6 +5293,10 @@ bool WebAPIRequestMapper::getChannelSettings(
         }
         else if (channelSettingsKey == "SSBDemodSettings")
         {
+            if (!isValidDemodFilterIndex(settingsJsonObject)) {
+                return false;
+            }
+
             channelSettings->setSsbDemodSettings(new SWGSDRangel::SWGSSBDemodSettings());
             channelSettings->getSsbDemodSettings()->init();
             channelSettings->getSsbDemodSettings()->fromJsonObject(settingsJsonObject);

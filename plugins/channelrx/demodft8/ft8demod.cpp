@@ -391,8 +391,21 @@ int FT8Demod::webapiSettingsPutPatch(
         SWGSDRangel::SWGChannelSettings& response,
         QString& errorMessage)
 {
-    (void) errorMessage;
     FT8DemodSettings settings = m_settings;
+
+    if (channelSettingsKeys.contains("filterIndex"))
+    {
+        const auto filterIndex = response.getFt8DemodSettings()->getFilterIndex();
+
+        if (filterIndex < 0 || static_cast<std::size_t>(filterIndex) >= settings.m_filterBank.size())
+        {
+            errorMessage = QString("Invalid filterIndex: %1 (filter bank size: %2)")
+                .arg(filterIndex)
+                .arg(static_cast<qulonglong>(settings.m_filterBank.size()));
+            return 400;
+        }
+    }
+
     webapiUpdateChannelSettings(settings, channelSettingsKeys, response);
 
     // The filter keys set one entry of the filter bank, and the settings are applied by key

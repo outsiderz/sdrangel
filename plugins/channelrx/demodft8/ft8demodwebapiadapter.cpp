@@ -46,7 +46,19 @@ int FT8DemodWebAPIAdapter::webapiSettingsPutPatch(
         QString& errorMessage)
 {
     (void) force; // no action
-    (void) errorMessage;
+    if (channelSettingsKeys.contains("filterIndex"))
+    {
+        const auto filterIndex = response.getFt8DemodSettings()->getFilterIndex();
+
+        if (filterIndex < 0 || static_cast<std::size_t>(filterIndex) >= m_settings.m_filterBank.size())
+        {
+            errorMessage = QString("Invalid filterIndex: %1 (filter bank size: %2)")
+                .arg(filterIndex)
+                .arg(static_cast<qulonglong>(m_settings.m_filterBank.size()));
+            return 400;
+        }
+    }
+
     FT8Demod::webapiUpdateChannelSettings(m_settings, channelSettingsKeys, response);
 
     return 200;

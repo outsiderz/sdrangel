@@ -46,7 +46,19 @@ int SSBDemodWebAPIAdapter::webapiSettingsPutPatch(
         QString& errorMessage)
 {
     (void) force; // no action
-    (void) errorMessage;
+    if (channelSettingsKeys.contains("filterIndex"))
+    {
+        const auto filterIndex = response.getSsbDemodSettings()->getFilterIndex();
+
+        if (filterIndex < 0 || static_cast<std::size_t>(filterIndex) >= m_settings.m_filterBank.size())
+        {
+            errorMessage = QString("Invalid filterIndex: %1 (filter bank size: %2)")
+                .arg(filterIndex)
+                .arg(static_cast<qulonglong>(m_settings.m_filterBank.size()));
+            return 400;
+        }
+    }
+
     SSBDemod::webapiUpdateChannelSettings(m_settings, channelSettingsKeys, response);
 
     return 200;
