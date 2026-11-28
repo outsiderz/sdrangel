@@ -531,6 +531,10 @@ void SpectrumSettings::formatTo(SWGSDRangel::SWGObject *swgObject) const
 
 void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SWGObject *swgObject)
 {
+    if (!swgObject) {
+        return;
+    }
+
 	SWGSDRangel::SWGGLSpectrum *swgSpectrum =
 		static_cast<SWGSDRangel::SWGGLSpectrum *>(const_cast<SWGSDRangel::SWGObject *>(swgObject));
 
@@ -566,10 +570,7 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 	if (keys.contains("spectrumConfig.wsSpectrum")) {
 		m_wsSpectrum = swgSpectrum->getWsSpectrum() != 0;
 	}
-	if (keys.contains("spectrumConfig.wsSpectrum")) {
-		m_wsSpectrum = swgSpectrum->getWsSpectrum() != 0;
-	}
-    if (keys.contains("spectrumConfig.wsSpectrumAddress")) {
+    if (keys.contains("spectrumConfig.wsSpectrumAddress") && swgSpectrum->getWsSpectrumAddress()) {
 		m_wsSpectrumAddress = *swgSpectrum->getWsSpectrumAddress();
     }
 	if (keys.contains("spectrumConfig.wsSpectrumPort")) {
@@ -645,7 +646,7 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 	if (keys.contains("spectrumConfig.truncateFreqScale")) {
 		m_truncateFreqScale = swgSpectrum->getTruncateFreqScale() != 0;
 	}
-	if (keys.contains("spectrumConfig.colorMap")) {
+	if (keys.contains("spectrumConfig.colorMap") && swgSpectrum->getColorMap()) {
 		m_colorMap = *swgSpectrum->getColorMap();
 	}
 	if (keys.contains("spectrumConfig.spectrumStyle")) {
@@ -702,7 +703,7 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 	if (keys.contains("spectrumConfig.waterfallTimeUnits")) {
 		m_waterfallTimeUnits = (SpectrumSettings::WaterfallTimeUnits) swgSpectrum->getWaterfallTimeUnits();
 	}
-	if (keys.contains("spectrumConfig.waterfallTimeFormat")) {
+	if (keys.contains("spectrumConfig.waterfallTimeFormat") && swgSpectrum->getWaterfallTimeFormat()) {
 		m_waterfallTimeFormat = *swgSpectrum->getWaterfallTimeFormat();
 	}
 	if (keys.contains("spectrumConfig.scrollBar")) {
@@ -727,20 +728,29 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 		m_displayPeakStats = swgSpectrum->getDisplayPeakStats() != 0;
 	}
 
-	if (keys.contains("spectrumConfig.spectrumMemory"))
+	if (keys.contains("spectrumConfig.spectrumMemory") && swgSpectrum->getSpectrumMemory())
 	{
 		QList<SWGSDRangel::SWGSpectrumMemorySettings *> *swgSpectrumMemory = swgSpectrum->getSpectrumMemory();
 		validateSpectrumMemories();
 
 		for (int i = 0; (i < swgSpectrumMemory->size()) && (i < m_maxSpectrumMemories); i++)
 		{
-			m_spectrumMemory[i].m_display = swgSpectrumMemory->at(i)->getDisplay() != 0;
-			m_spectrumMemory[i].m_color = (QRgb) swgSpectrumMemory->at(i)->getColor();
-			m_spectrumMemory[i].m_label = *swgSpectrumMemory->at(i)->getLabel();
+            auto *memory = swgSpectrumMemory->at(i);
+
+            if (!memory) {
+                continue;
+            }
+
+            m_spectrumMemory[i].m_display = memory->getDisplay() != 0;
+            m_spectrumMemory[i].m_color = (QRgb) memory->getColor();
+
+            if (memory->getLabel()) {
+                m_spectrumMemory[i].m_label = *memory->getLabel();
+            }
 		}
 	}
 
-	if (keys.contains("spectrumConfig.histogramMarkers"))
+	if (keys.contains("spectrumConfig.histogramMarkers") && swgSpectrum->getHistogramMarkers())
 	{
         QList<SWGSDRangel::SWGSpectrumHistogramMarker *> *swgHistogramMarkers = swgSpectrum->getHistogramMarkers();
         m_histogramMarkers.clear();
@@ -748,6 +758,11 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 
 		for (const auto &swgHistogramMarker : *swgHistogramMarkers)
 		{
+
+            if (!swgHistogramMarker) {
+                continue;
+            }
+
 			m_histogramMarkers.push_back(SpectrumHistogramMarker());
 			m_histogramMarkers.back().m_frequency = swgHistogramMarker->getFrequency();
 			m_histogramMarkers.back().m_power = swgHistogramMarker->getPower();
@@ -755,13 +770,13 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 			m_histogramMarkers.back().m_markerColor = intToQColor(swgHistogramMarker->getMarkerColor());
 			m_histogramMarkers.back().m_show = swgHistogramMarker->getShow() != 0;
 
-			if (i++ == 10) { // no more than 10 markers
+			if (++i >= 10) { // no more than 10 markers
 				break;
 			}
 		}
 	}
 
-	if (keys.contains("spectrumConfig.waterfallMarkers"))
+	if (keys.contains("spectrumConfig.waterfallMarkers") && swgSpectrum->getWaterfallMarkers())
 	{
         QList<SWGSDRangel::SWGSpectrumWaterfallMarker *> *swgWaterfallMarkers = swgSpectrum->getWaterfallMarkers();
         m_waterfallMarkers.clear();
@@ -769,19 +784,24 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 
 		for (const auto &swgWaterfallMarker : *swgWaterfallMarkers)
 		{
+
+            if (!swgWaterfallMarker) {
+                continue;
+            }
+
 			m_waterfallMarkers.push_back(SpectrumWaterfallMarker());
 			m_waterfallMarkers.back().m_frequency = swgWaterfallMarker->getFrequency();
 			m_waterfallMarkers.back().m_time = swgWaterfallMarker->getTime();
 			m_waterfallMarkers.back().m_markerColor = intToQColor(swgWaterfallMarker->getMarkerColor());
 			m_waterfallMarkers.back().m_show = swgWaterfallMarker->getShow() != 0;
 
-			if (i++ == 10) { // no more than 10 markers
+			if (++i >= 10) { // no more than 10 markers
 				break;
 			}
 		}
 	}
 
-	if (keys.contains("spectrumConfig.annotationMarkers"))
+	if (keys.contains("spectrumConfig.annotationMarkers") && swgSpectrum->getAnnotationMarkers())
 	{
         QList<SWGSDRangel::SWGSpectrumAnnotationMarker *> *swgAnnotationMarkers = swgSpectrum->getAnnotationMarkers();
 
@@ -794,8 +814,12 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 			m_annoationMarkers.clear();
 		}
 
-		for (const auto &swgAnnotationMarker : swgAnnotationMarkers ? *swgAnnotationMarkers : QList<SWGSDRangel::SWGSpectrumAnnotationMarker *>())
-		{
+		for (const auto &swgAnnotationMarker : *swgAnnotationMarkers)
+        {
+            if (!swgAnnotationMarker) {
+                continue;
+            }
+
 			m_annoationMarkers.push_back(SpectrumAnnotationMarker());
 			m_annoationMarkers.back().m_startFrequency = swgAnnotationMarker->getStartFrequency();
 			m_annoationMarkers.back().m_bandwidth = swgAnnotationMarker->getBandwidth() < 0 ? 0 : swgAnnotationMarker->getBandwidth();
@@ -808,13 +832,18 @@ void SpectrumSettings::updateFrom(const QStringList& keys, const SWGSDRangel::SW
 		}
 	}
 
-	if (keys.contains("spectrumConfig.calibrationPoints"))
+	if (keys.contains("spectrumConfig.calibrationPoints") && swgSpectrum->getCalibrationPoints())
 	{
 		QList<SWGSDRangel::SWGSpectrumCalibrationPoint *> *swgCalibrationPoints = swgSpectrum->getCalibrationPoints();
 		m_calibrationPoints.clear();
 
 		for (const auto &swgCalibrationPoint : *swgCalibrationPoints)
 		{
+
+            if (!swgCalibrationPoint) {
+                continue;
+            }
+
 			m_calibrationPoints.push_back(SpectrumCalibrationPoint());
 			m_calibrationPoints.back().m_frequency = swgCalibrationPoint->getFrequency();
 			m_calibrationPoints.back().m_powerRelativeReference = swgCalibrationPoint->getPowerRelativeReference();
