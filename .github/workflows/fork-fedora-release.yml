@@ -15,7 +15,7 @@ jobs:
       matrix:
         qt: [5, 6]
     steps:
-      - run: dnf -y install git gcc-c++ cmake ninja-build rpm-build curl python3 boost-devel fftw-devel libusb1-devel mesa-libGL-devel alsa-lib-devel libxml2-devel opus-devel libserialport-devel libunwind-devel zlib-devel libsndfile-devel codec2-devel libglvnd-devel hidapi-devel ffmpeg-free-devel opencv-devel autoconf automake libtool make gcc patch which flac-devel libcurl-devel libpng-devel bzip2-devel libxml2-devel ncurses-devel flex bison libedit-devel
+      - run: dnf -y install git gcc-c++ cmake ninja-build rpm-build curl python3 boost-devel fftw-devel libusb1-devel mesa-libGL-devel alsa-lib-devel libxml2-devel opus-devel libserialport-devel libunwind-devel zlib-devel libsndfile-devel codec2-devel libglvnd-devel hidapi-devel ffmpeg-free-devel opencv-devel autoconf automake libtool make gcc patch which flac-devel libcurl-devel libpng-devel bzip2-devel libxml2-devel ncurses-devel flex bison libedit-devel libaio-devel
       - uses: actions/checkout@v4
       - name: Install Qt development files
         shell: bash
