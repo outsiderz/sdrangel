@@ -299,7 +299,6 @@ void FT8DemodBaseband::applySettings(const QStringList& settingsKeys, const FT8D
     if ((settingsKeys.contains("decoderMode") && (settings.m_decoderMode != m_settings.m_decoderMode)) || force)
     {
         m_ft8DemodWorker->setDecoderMode(settings.m_decoderMode);
-        m_pskReporterWorker->setTxMode(FT8DemodSettings::getDecoderModeString(settings.m_decoderMode));
         m_ft8DemodWorker->invalidateSequence();
         m_lastProcessPeriodIndex = -1;
     }

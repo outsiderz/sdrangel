@@ -64,9 +64,9 @@ private slots:
     void on_osdLDPCThreshold_valueChanged(int value);
     void on_verifyOSD_stateChanged(int state);
     void on_enablePSKReporter_toggled(bool checked);
-    void on_pskReporterCallsign_editingFinished();
-    void on_pskReporterLocator_editingFinished();
-    void on_pskReporterSoftware_editingFinished();
+    void on_reportingStation_editingFinished();
+    void on_reportingLocator_editingFinished();
+    void on_reportingSoftware_editingFinished();
     void on_reportingDefaults_clicked();
     void on_addBand_clicked();
     void on_deleteBand_clicked();

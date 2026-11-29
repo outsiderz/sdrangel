@@ -15,8 +15,12 @@
 // along with this program. If not, see <http://www.gnu.org/licenses/>.              //
 ///////////////////////////////////////////////////////////////////////////////////////
 
+#include <cmath>
+#include <limits>
+
 #include <QHostInfo>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include "util/ft8message.h"
 #include "pskreporterworker.h"
 
@@ -68,7 +72,6 @@ const unsigned char PskReporterWorker::txDescriptor[] = {
 }; // "PSKREPORTER_TX"
 
 PskReporterWorker::PskReporterWorker() :
-    m_txMode("FT8"),
     m_udpSocket(new QUdpSocket(this))
 {
     connect(&m_reportQueue, &MessageQueue::messageEnqueued,
@@ -77,10 +80,22 @@ PskReporterWorker::PskReporterWorker() :
     m_identifier = QRandomGenerator::global()->generate(); // random number for the identifier for this session
 }
 
-void PskReporterWorker::processFT8Messages(const QList<FT8Message>& ft8Messages, qint64 baseFrequency)
+void PskReporterWorker::processFT8Messages(const QList<FT8Message>& ft8Messages, qint64 baseFrequency, const QString& mode)
 {
-    m_ft8MessageQueue.append(ft8Messages); // Queue messages for processing
-    qDebug("PskReporterWorker::processFT8Messages: queued %d messages", ft8Messages.size());
+    if (mode != QStringLiteral("FT8") && mode != QStringLiteral("FT4")) {
+        return;
+    }
+
+    for (const auto& message : ft8Messages)
+    {
+        const double frequency = static_cast<double>(baseFrequency) + message.df;
+
+        if (!std::isfinite(frequency) || frequency <= 0 || frequency > std::numeric_limits<uint32_t>::max()) {
+            continue;
+        }
+
+        m_ft8MessageQueue.enqueue({message, static_cast<uint32_t>(frequency), mode});
+    }
 
     // Avoid reporting too frequently - 5 minutes interval is the recommended value
     if (m_lastReportTime.secsTo(QDateTime::currentDateTimeUtc()) < 5*60) {
@@ -93,15 +108,32 @@ void PskReporterWorker::processFT8Messages(const QList<FT8Message>& ft8Messages,
 
     while (!m_ft8MessageQueue.isEmpty())
     {
-        FT8Message msg = m_ft8MessageQueue.dequeue();
+        const PendingReport report = m_ft8MessageQueue.dequeue();
+        const FT8Message& msg = report.message;
 
-        if (m_reportedCalls.contains(msg.call2)) {
+        static const QRegularExpression callsignPattern(
+            QStringLiteral("\\A(?=[A-Z0-9/]*[0-9])(?=[A-Z0-9/]*[A-Z])[A-Z0-9]+(?:/[A-Z0-9]+)*\\z"));
+        const QString normalizedCall = msg.call2.trimmed().toUpper();
+        const QByteArray callsign = normalizedCall.toLatin1();
+
+        if (callsign.size() > 254 || !callsignPattern.match(normalizedCall).hasMatch()) {
             continue;
         }
 
-        m_reportedCalls.insert(msg.call2);
+        if (!m_reportedCalls.emplace(normalizedCall, report.mode, report.frequency).second) {
+            continue;
+        }
 
-        if (txPtr > 1200)
+        static const QRegularExpression locatorPattern(
+            QStringLiteral("\\A[A-R]{2}[0-9]{2}(?:[A-X]{2}(?:[0-9]{2})?)?\\z"));
+        const QString normalizedLocator = msg.loc.trimmed().toUpper();
+        const QByteArray locator = msg.type != QStringLiteral("4") && locatorPattern.match(normalizedLocator).hasMatch()
+            ? normalizedLocator.toLatin1() : QByteArray();
+        const QByteArray txMode = report.mode.toUtf8();
+        const size_t recordSize = 13 + callsign.size() + txMode.size() + locator.size();
+
+        // Leave room for the IPFIX header, templates, receiver data and UDP/IP headers.
+        if (txPtr + recordSize > 1100)
         {
             sendMessageToPskReporter(txPtr);
             txPtr = 4;
@@ -109,14 +141,12 @@ void PskReporterWorker::processFT8Messages(const QList<FT8Message>& ft8Messages,
         }
 
         // Station callsign
-        *(uint8_t  *)&txInfoData[txPtr] = (uint8_t) msg.call2.size();
-        txPtr += 1;
-        memcpy(&txInfoData[txPtr], msg.call2.toStdString().c_str(), msg.call2.size());
-        txPtr += msg.call2.size();
+        txInfoData[txPtr++] = static_cast<char>(callsign.size());
+        memcpy(&txInfoData[txPtr], callsign.constData(), callsign.size());
+        txPtr += callsign.size();
 
         // Station frequency
-        uint32_t freq = static_cast<uint32_t>(baseFrequency + msg.df);
-        freq = SwapEndian32(freq);
+        uint32_t freq = SwapEndian32(report.frequency);
         memcpy(&txInfoData[txPtr], &freq, 4);
         txPtr +=4;
 
@@ -126,7 +156,6 @@ void PskReporterWorker::processFT8Messages(const QList<FT8Message>& ft8Messages,
         txPtr +=1;
 
         // Station Mode
-        const QByteArray txMode = m_txMode.toUtf8();
         const size_t modeLen = txMode.size();
         *(uint8_t  *)&txInfoData[txPtr] = (uint8_t)modeLen;
         txPtr += 1;
@@ -134,10 +163,9 @@ void PskReporterWorker::processFT8Messages(const QList<FT8Message>& ft8Messages,
         txPtr += modeLen;
 
         // Station locator
-        *(uint8_t  *)&txInfoData[txPtr] = (uint8_t) msg.loc.size();
-        txPtr += 1;
-        memcpy(&txInfoData[txPtr], msg.loc.toStdString().c_str(), msg.loc.size());
-        txPtr += msg.loc.size();
+        txInfoData[txPtr++] = static_cast<char>(locator.size());
+        memcpy(&txInfoData[txPtr], locator.constData(), locator.size());
+        txPtr += locator.size();
 
         /* Station Info -- Static length (1) */
         *(uint8_t  *)&txInfoData[txPtr] = (uint8_t)1;
@@ -182,29 +210,35 @@ void PskReporterWorker::sendMessageToPskReporter(uint32_t txPtr)
     hPtr += 4;
 
     char rxInfoData[256] = {0};
+    const QByteArray receiverFields[] = {
+        m_myCallsign.trimmed().toUpper().toUtf8(),
+        m_myLocator.trimmed().toUpper().toUtf8(),
+        m_decoderInfo.toUtf8()
+    };
+    size_t receiverSize = 4;
+    for (const auto& field : receiverFields)
+    {
+        if (field.size() > 254) {
+            return;
+        }
+        receiverSize += 1 + field.size();
+    }
+    if (receiverFields[0].isEmpty() || receiverFields[1].isEmpty() || receiverSize > sizeof(rxInfoData)) {
+        return;
+    }
+
     uint32_t rxPtr = 0;
 
     *(uint16_t *)&rxInfoData[rxPtr] = SwapEndian16(0x9992);
     rxPtr += 2;
     rxPtr += 2;  // Skip the size block, adjust later
 
-    // Receiver callsign
-    *(uint8_t  *)&rxInfoData[rxPtr] = (uint8_t) m_myCallsign.size();
-    rxPtr += 1;
-    memcpy(&rxInfoData[rxPtr], m_myCallsign.toStdString().c_str(), m_myCallsign.size());
-    rxPtr += m_myCallsign.size();
-
-    // Receiver locator
-    *(uint8_t  *)&rxInfoData[rxPtr] = (uint8_t) m_myLocator.size();
-    rxPtr += 1;
-    memcpy(&rxInfoData[rxPtr], m_myLocator.toStdString().c_str(), m_myLocator.size());
-    rxPtr += m_myLocator.size();
-
-    // Receiver decoder software
-    *(uint8_t  *)&rxInfoData[rxPtr] = (uint8_t) m_decoderInfo.size();
-    rxPtr += 1;
-    memcpy(&rxInfoData[rxPtr], m_decoderInfo.toStdString().c_str(), m_decoderInfo.size());
-    rxPtr += m_decoderInfo.size();
+    for (const auto& field : receiverFields)
+    {
+        rxInfoData[rxPtr++] = static_cast<char>(field.size());
+        memcpy(&rxInfoData[rxPtr], field.constData(), field.size());
+        rxPtr += field.size();
+    }
 
     // Padding to 4-byte boundary
     if ((rxPtr % 4) > 0)
@@ -266,7 +300,7 @@ bool PskReporterWorker::handleMessage(const Message& message)
         const QList<FT8Message>& ft8Messages = ft8Msg.getFT8Messages();
         qint64 baseFrequency = ft8Msg.getBaseFrequency();
         // Process FT8 messages for PSK Reporter here
-        processFT8Messages(ft8Messages, baseFrequency);
+        processFT8Messages(ft8Messages, baseFrequency, ft8Msg.getDecoderMode());
 
         return true;
     }

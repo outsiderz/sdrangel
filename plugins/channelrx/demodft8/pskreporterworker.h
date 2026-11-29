@@ -20,7 +20,8 @@
 
 #include <QObject>
 #include <QList>
-#include <QSet>
+#include <set>
+#include <tuple>
 #include <QQueue>
 #include <QUdpSocket>
 
@@ -39,7 +40,6 @@ public:
     void setMyCallsign(const QString& callsign) { m_myCallsign = callsign; }
     void setMyLocator(const QString& locator) { m_myLocator = locator; }
     void setDecoderInfo(const QString& decoderInfo) { m_decoderInfo = decoderInfo; }
-    void setTxMode(const QString& txMode) { m_txMode = txMode; }
     void setTestMode(bool isTestMode) { m_isTestMode = isTestMode; }
 
 private:
@@ -53,11 +53,16 @@ private:
     QString m_myCallsign;
     QString m_myLocator;
     QString m_decoderInfo;
-    QString m_txMode;
     bool    m_isTestMode = false;
     MessageQueue m_reportQueue;
-    QQueue<FT8Message> m_ft8MessageQueue;
-    QSet<QString> m_reportedCalls;
+    struct PendingReport {
+        FT8Message message;
+        uint32_t frequency;
+        QString mode;
+    };
+
+    QQueue<PendingReport> m_ft8MessageQueue;
+    std::set<std::tuple<QString, QString, uint32_t>> m_reportedCalls;
     uint32_t m_reportSequenceNumber = 1;
     QDateTime m_lastReportTime;
     QUdpSocket* m_udpSocket;
@@ -71,7 +76,7 @@ private:
     static const unsigned char rxDescriptor[];
     static const unsigned char txDescriptor[];
 
-    void processFT8Messages(const QList<FT8Message>& ft8Messages, qint64 baseFrequency);
+    void processFT8Messages(const QList<FT8Message>& ft8Messages, qint64 baseFrequency, const QString& mode);
     void sendMessageToPskReporter(uint32_t txPtr);
     bool handleMessage(const Message& message);
 

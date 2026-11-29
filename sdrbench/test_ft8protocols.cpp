@@ -19,6 +19,8 @@
 #include <fstream>
 #include <regex>
 #include <random>
+#include <cstdint>
+#include <cstdlib>
 
 #include <QTextStream>
 
@@ -42,6 +44,7 @@ class TestFT8Protocols
         static void testMsg1(const QStringList& argElements, bool runLDPC = false);
         static void testMsg00(const QStringList& argElements, bool runLDPC = false);
         static void testOnesZeroes(const QStringList& argElements);
+        static bool testMsg4();
         static void testSoftDecode(const QStringList& argElements);
 
     private:
@@ -71,6 +74,10 @@ void MainBench::testFT8Protocols(const QString& argsStr)
         TestFT8Protocols::testMsg1(argElements, true); // type 1 message test with LDPC encoding/decoding test
     } else if (testType == "msg00L") {
         TestFT8Protocols::testMsg00(argElements, true); // type 0.0 message test with LDPC encoding/decoding test
+    } else if (testType == "msg4") {
+        if (!TestFT8Protocols::testMsg4()) {
+            std::exit(EXIT_FAILURE);
+        }
     } else if (testType == "zeroones") {
         TestFT8Protocols::testOnesZeroes(argElements);
     } else if (testType == "softdec") {
@@ -80,6 +87,84 @@ void MainBench::testFT8Protocols(const QString& argsStr)
     }
 }
 
+
+
+bool TestFT8Protocols::testMsg4()
+{
+    const std::string alphabet = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/";
+    const std::string callsign = "EK/RX3DPK";
+    std::uint64_t encoded = 0;
+
+    for (char c : callsign) {
+        encoded = encoded * 38 + alphabet.find(c);
+    }
+
+    auto put = [](int* bits, int pos, int len, std::uint64_t value)
+    {
+        for (int i = 0; i < len; ++i) {
+            bits[pos + i] = (value >> (len - i - 1)) & 1;
+        }
+    };
+
+    struct TestCase
+    {
+        bool cq;
+        bool swap;
+        int suffix;
+        const char* call1;
+        const char* call2;
+        const char* locator;
+        const char* text;
+    };
+
+    const TestCase cases[] = {
+        {true, false, 0, "CQ", "EK/RX3DPK", "", "CQ EK/RX3DPK"},
+        {false, false, 0, "<...12>", "EK/RX3DPK", "", "<...12> EK/RX3DPK"},
+        {false, true, 0, "EK/RX3DPK", "<...12>", "", "EK/RX3DPK <...12>"},
+        {false, true, 1, "EK/RX3DPK", "<...12>", "RRR", "EK/RX3DPK <...12> RRR"},
+        {false, true, 2, "EK/RX3DPK", "<...12>", "RR73", "EK/RX3DPK <...12> RR73"},
+        {false, true, 3, "EK/RX3DPK", "<...12>", "73", "EK/RX3DPK <...12> 73"}
+    };
+
+    int passed = 0;
+    int total = 0;
+
+    for (const auto& tc : cases)
+    {
+        FT8::Packing packing;
+        int bits[91] = {};
+        put(bits, 0, 12, 0);
+        put(bits, 12, 58, encoded);
+        put(bits, 70, 1, tc.swap);
+        put(bits, 71, 2, tc.suffix);
+        put(bits, 73, 1, tc.cq);
+        put(bits, 74, 3, 4);
+
+        std::string c1, c2, loc, type;
+        const std::string msg = packing.unpack(bits, c1, c2, loc, type);
+
+        auto check = [&](const char* field, const std::string& actual, const char* expected)
+        {
+            ++total;
+
+            if (QString::fromStdString(actual).simplified() == QString::fromLatin1(expected)) {
+                ++passed;
+            } else {
+                qWarning("Type 4: cq=%d swap=%d suffix=%d %s expected='%s' actual='%s'",
+                    tc.cq, tc.swap, tc.suffix, field, expected, actual.c_str());
+            }
+        };
+
+        check("type", type, "4");
+        check("call1", c1, tc.call1);
+        check("call2", c2, tc.call2);
+        check("locator", loc, tc.locator);
+        check("text", msg, tc.text);
+    }
+
+    qInfo("Type 4 regression: %d/%d checks passed", passed, total);
+    return passed == total;
+}
 
 void TestFT8Protocols::testMsg1(const QStringList& argElements, bool runLDPC)
 {

@@ -269,8 +269,10 @@ std::string Packing::unpack_4(int a77[], std::string& call1str, std::string& cal
 
     if (un64(a77, 73, 1) == 1)
     {
-        call1str = std::string("CQ ") + callstr;
-        return call1str;
+        call1str = "CQ";
+        call2str = trim(callstr);
+        locstr.clear();
+        return call1str + " " + call2str;
     }
 
     int x12 = un64(a77, 0, 12);
@@ -290,9 +292,9 @@ std::string Packing::unpack_4(int a77[], std::string& call1str, std::string& cal
 
     if (swap)
     {
-        msg = call1str + " " + ocall;
         call1str = trim(call);
         call2str = trim(ocall);
+        msg = call1str + " " + call2str;
     }
     else
     {

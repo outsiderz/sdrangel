@@ -49,6 +49,9 @@ public:
     qint64 getBaseFrequency() const { return m_baseFrequency; }
     void setBaseFrequency(qint64 baseFrequency) { m_baseFrequency = baseFrequency; }
 
+    const QString& getDecoderMode() const { return m_decoderMode; }
+    void setDecoderMode(const QString& mode) { m_decoderMode = mode; }
+
     static MsgReportFT8Messages* create() {
         return new MsgReportFT8Messages();
     }
@@ -56,6 +59,7 @@ public:
 private:
     QList<FT8Message> m_ft8Messages;
     qint64 m_baseFrequency;
+    QString m_decoderMode;
 
     MsgReportFT8Messages() :
         Message(),

@@ -232,7 +232,7 @@ void FT8DemodSettingsDialog::on_enablePSKReporter_toggled(bool checked)
     }
 }
 
-void FT8DemodSettingsDialog::on_pskReporterCallsign_editingFinished()
+void FT8DemodSettingsDialog::on_reportingStation_editingFinished()
 {
     m_settings.m_pskReporterCallsign = ui->reportingStation->text();
 
@@ -241,7 +241,7 @@ void FT8DemodSettingsDialog::on_pskReporterCallsign_editingFinished()
     }
 }
 
-void FT8DemodSettingsDialog::on_pskReporterLocator_editingFinished()
+void FT8DemodSettingsDialog::on_reportingLocator_editingFinished()
 {
     m_settings.m_pskReporterLocator = ui->reportingLocator->text();
 
@@ -250,7 +250,7 @@ void FT8DemodSettingsDialog::on_pskReporterLocator_editingFinished()
     }
 }
 
-void FT8DemodSettingsDialog::on_pskReporterSoftware_editingFinished()
+void FT8DemodSettingsDialog::on_reportingSoftware_editingFinished()
 {
     m_settings.m_pskReporterSoftware =  ui->reportingSoftware->text();
 

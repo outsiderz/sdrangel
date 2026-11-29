@@ -325,7 +325,9 @@ void FT8DemodWorker::processBuffer(int16_t *buffer, QDateTime periodTS)
     }
 
     if (m_enablePskReporter && m_pskReportingMessageQueue) {
-        m_pskReportingMessageQueue->push(new MsgReportFT8Messages(*ft8Callback.getReportMessage()));
+        auto* report = new MsgReportFT8Messages(*ft8Callback.getReportMessage());
+        report->setDecoderMode(decoderMode);
+        m_pskReportingMessageQueue->push(report);
     }
 
     QList<ObjectPipe*> mapPipes;
