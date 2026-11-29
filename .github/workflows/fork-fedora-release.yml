@@ -15,15 +15,15 @@ jobs:
       matrix:
         qt: [5, 6]
     steps:
-      - run: dnf -y install git gcc-c++ cmake ninja-build rpm-build curl python3 boost-devel fftw-devel libusb1-devel mesa-libGL-devel alsa-lib-devel libxml2-devel opus-devel libserialport-devel libunwind-devel zlib-devel libsndfile-devel codec2-devel libglvnd-devel hidapi-devel
+      - run: dnf -y install git gcc-c++ cmake ninja-build rpm-build curl python3 boost-devel fftw-devel libusb1-devel mesa-libGL-devel alsa-lib-devel libxml2-devel opus-devel libserialport-devel libunwind-devel zlib-devel libsndfile-devel codec2-devel libglvnd-devel hidapi-devel ffmpeg-free-devel opencv-devel autoconf automake libtool make gcc patch which flac-devel libcurl-devel libpng-devel bzip2-devel libxml2-devel
       - uses: actions/checkout@v4
       - name: Install Qt development files
         shell: bash
         run: |
           if [[ ${{ matrix.qt }} == 5 ]]; then
-            dnf -y install qt5-qtbase-private-devel qt5-qtmultimedia-devel qt5-qtwebsockets-devel qt5-qtlocation-devel qt5-qtcharts-devel qt5-qtserialport-devel qt5-qtdeclarative-devel qt5-qtspeech-devel qt5-qtsvg-devel
+            dnf -y install qt5-qtbase-private-devel qt5-qtmultimedia-devel qt5-qtwebsockets-devel qt5-qtlocation-devel qt5-qtcharts-devel qt5-qtserialport-devel qt5-qtdeclarative-devel qt5-qtspeech-devel qt5-qtsvg-devel qt5-qtwebengine-devel qt5-qtgamepad-devel
           else
-            dnf -y install qt6-qtbase-private-devel qt6-qtmultimedia-devel qt6-qtwebsockets-devel qt6-qtpositioning-devel qt6-qtcharts-devel qt6-qtserialport-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qtscxml-devel
+            dnf -y install qt6-qtbase-private-devel qt6-qtmultimedia-devel qt6-qtwebsockets-devel qt6-qtpositioning-devel qt6-qtcharts-devel qt6-qtserialport-devel qt6-qtdeclarative-devel qt6-qtsvg-devel qt6-qtscxml-devel qt6-qtwebengine-devel qt6-qtlocation-devel qt6-qtspeech-devel
           fi
       - name: Build application, server, plugins and benchmark
         run: |
