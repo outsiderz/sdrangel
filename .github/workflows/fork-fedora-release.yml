@@ -15,7 +15,7 @@ jobs:
       matrix:
         qt: [5, 6]
     steps:
-      - run: dnf -y install git gcc-c++ cmake ninja-build rpm-build curl python3 boost-devel fftw-devel libusb1-devel mesa-libGL-devel alsa-lib-devel libxml2-devel opus-devel libserialport-devel libunwind-devel zlib-devel libsndfile-devel codec2-devel libglvnd-devel hidapi-devel ffmpeg-free-devel opencv-devel autoconf automake libtool make gcc patch which flac-devel libcurl-devel libpng-devel bzip2-devel libxml2-devel ncurses-devel flex bison libedit-devel libaio-devel
+      - run: dnf -y install git gcc-c++ cmake ninja-build rpm-build curl python3 boost-devel fftw-devel libusb1-devel mesa-libGL-devel alsa-lib-devel libxml2-devel opus-devel libserialport-devel libunwind-devel zlib-devel libsndfile-devel codec2-devel libglvnd-devel hidapi-devel ffmpeg-free-devel opencv-devel autoconf automake libtool make gcc patch which file patchelf flac-devel libcurl-devel libpng-devel bzip2-devel libxml2-devel ncurses-devel flex bison libedit-devel libaio-devel
       - uses: actions/checkout@v4
       - name: Install Qt development files
         shell: bash
@@ -30,6 +30,21 @@ jobs:
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DARCH_OPT=x86-64-v2 -DCMAKE_INSTALL_PREFIX=/opt/sdrangel-pskreporter -DENABLE_QT6=${{ matrix.qt == 6 && 'ON' || 'OFF' }} -DENABLE_PERSEUS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_EXTERNAL_LIBRARIES=AUTO
           cmake --build build --parallel 3
           cmake --install build
+      - name: Make installed ELF runpaths relocatable
+        shell: bash
+        run: |
+          set -euo pipefail
+          library_root=/opt/sdrangel-pskreporter/lib/sdrangel
+          while IFS= read -r -d '' binary; do
+            if file -b "$binary" | grep -q '^ELF '; then
+              relative=$(realpath --relative-to="$(dirname "$binary")" "$library_root")
+              if [[ "$relative" == . ]]; then
+                patchelf --set-rpath '$ORIGIN' "$binary"
+              else
+                patchelf --set-rpath "\$ORIGIN/$relative" "$binary"
+              fi
+            fi
+          done < <(find /opt/sdrangel-pskreporter -type f -print0)
       - name: Check Type 4 and live REST API
         shell: bash
         run: |
